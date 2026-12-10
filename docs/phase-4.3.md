@@ -64,11 +64,11 @@
 | `tests/__init__.py` | 1/37 | 36 | 37/37 | 0.262 秒 | 0.493 秒 |
 | `tests/base.py` 与 `tests/test_utils.py` | 2/37 | 35 | 37/37 | 0.286 秒 | 0.515 秒 |
 
-另一次固定数据库测量中，使用本机已校验的 BGE-small-en-v1.5 ONNX 制品，对基线的 2,020 个唯一输入首次编码耗时 353.69 秒。修改一个无调用关系文件后，向量缓存复用 2,020 项，只编码 1 个新输入，向量准备耗时 0.199 秒。耗时受 CPU、ONNX Runtime、线程和本地缓存影响，不能外推为所有仓库的提速比例。
+另一次固定数据库测量中，使用本机已校验的 BGE-small-en-v1.5 ONNX 制品，对基线的 2,020 个唯一输入首次编码耗时 353.69 秒。修改一个无调用关系文件后，向量缓存复用 2,020 项，只编码 1 个新输入，向量准备耗时 0.199 秒。保留历史快照和向量的数据库文件从 14,794,752 字节增至 23,621,632 字节。耗时受 CPU、ONNX Runtime、线程和本地缓存影响，不能外推为所有仓库的提速比例。
 
 新增的回归用例还验证跨文件索引增量与冷构建相同、向量矩阵逐项相同、损坏矩阵重建、缓存表结构冲突、缓存写入失败回滚、并发索引串行发布以及持锁超时后可重试。最终 Python 3.11 全量测试 35/35 通过，`pip check` 通过。
 
-索引对照逐项结果保存在本机忽略目录 `artifacts/phase43/marshmallow-index-comparison.json` 和 `artifacts/phase43/marshmallow-cross-file.json`。真实 BGE 测量日志保存在本机忽略目录 `artifacts/phase43/`，未将大模型、数据库或机器相关产物推送到公开仓库。复跑命令如下。固定归档的路径和 SHA-256 见 [Phase 3 本机验收](phase-3.md#本机验收结果)，本机 BGE 模型文件哈希见 [Phase 2](phase-2.md)。
+索引对照逐项结果保存在本机忽略目录 `artifacts/phase43/marshmallow-index-comparison.json` 和 `artifacts/phase43/marshmallow-cross-file.json`。真实 BGE 测量记录为 `artifacts/phase43/marshmallow-bge-reuse.json`。复跑命令如下。固定归档的路径和 SHA-256 见 [Phase 3 本机验收](phase-3.md#本机验收结果)，本机 BGE 模型文件哈希见 [Phase 2](phase-2.md)。
 
 ```powershell
 ./.venv311/Scripts/python.exe -m unittest discover -s tests -p test_snapshot.py -v
