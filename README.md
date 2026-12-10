@@ -1,0 +1,23 @@
+# Local Code Intelligence Agent
+
+面向本地 Python Git 仓库的只读代码理解助手。Phase 0 已完成，本机已验收 4K 和 8K Vulkan GPU 推理。本机也通过 4K CUDA 对照。仓库快照、源码证据与三路检索可通过 CLI 使用。本地流式问答和源码跳转可通过浏览器使用。重新运行 `index` 后可用 `calls` 查询当前快照中的 Python 直接调用及调用者。复用同一个索引数据库时，后续 `index` 会复用未变化文件的解析结果，向量检索会复用已计算过的相同片段向量。
+
+| 文件 | 用途 |
+|---|---|
+| [本机可行性分析](findings.md) | 硬件、开发环境、技术取舍及证据 |
+| [开发计划](task_plan.md) | PRD 追踪、阶段、依赖、交付与验收 |
+| [Phase 0 验证手册](docs/phase-0.md) | Windows 推理验证矩阵与通过条件 |
+| [Phase 1 索引与证据](docs/phase-1.md) | 工作树快照、CLI 命令与验证 |
+| [Phase 2 检索与评测](docs/phase-2.md) | BM25、向量、RRF 混合检索及 RepoQA 复跑 |
+| [Phase 3 本地问答与验收](docs/phase-3.md) | 启动命令、源码引用及 20 题验收 |
+| [Phase 4 调用关系与只读分析](docs/phase-4.md) | 调用查询命令、历史快照兼容与 A3/A4 评测规格 |
+| [Phase 4.3 增量索引与向量复用](docs/phase-4.3.md) | 缓存规则、兼容边界和本机验收 |
+| [开发流程](docs/development-workflow.md) | 任务契约、分支、测试、发布 |
+| [MVP 验收与评测](docs/acceptance.md) | 样本协议、量化标准、用户验收 |
+| [配置](configs/mvp.example.toml) · [配置约定](configs/README.md) | Windows 4K 候选参数与配置加载契约 |
+| [AGENTS.md](AGENTS.md) · [进度](progress.md) | 项目协作规则与单一进度记录 |
+| [PRD 原稿](docs/source/01-PRD.md) · [TDD 原稿](docs/source/02-TDD.md) | 需求与设计来源 |
+
+下一工作包见开发计划，实际结果见进度记录。索引与检索使用配置模板。检索依赖锁见 requirements-retrieval.txt。
+
+如需试用调用关系辅助问答，在本地配置启用 `features.call_evidence`，并在提问时指定限定符号。CLI 和网页共用此配置。运行与评测指引见 [Phase 4.2](docs/phase-4.md#42-留出评测)。

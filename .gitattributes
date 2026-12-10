@@ -1,0 +1,3 @@
+docs/phase-4-holdout.tsv text eol=lf
+docs/phase-4-call-labels.json text eol=lf
+docs/source/*.md whitespace=-blank-at-eol

@@ -1,0 +1,13 @@
+id	group	question	expected
+01	cross	In test_utils.test_from_iso_date, which helper checks the parsed date, and which fields does it compare?	tests.base.assert_date_equal compares year, month and day.
+02	cross	test_utils.test_from_iso_time_with_microseconds 如何检查结果的类型？它调用的辅助函数比较了哪些字段？	检查结果的类型严格是 datetime.time。assert_time_equal 比较小时、分钟、秒和微秒。
+03	cross	In test_utils.test_from_iso_time_without_microseconds, what exact input time is used and does the comparison helper still check microseconds?	The input time is 01:23:45 with default zero microseconds. assert_time_equal still compares microseconds.
+04	cross	What key does Schema._deserialize choose when storing a field result, and how does the utility it calls handle dots in the chosen key?	It uses the field attribute or falls back to the attribute name. set_value splits dotted keys and creates or descends through nested dictionaries.
+05	cross	String._deserialize 接受哪些输入类型？接收到无效的 UTF-8 字节时，被委托的函数如何处理，字段最终报告什么错误？	接受 str 和 bytes。ensure_text_type 按 UTF-8 解码 bytes，字段捕获 UnicodeDecodeError 并报告 invalid_utf8。
+06	cross	In List._deserialize, would a dictionary pass the first collection check, and what would the field do as a result?	No. utils.is_collection excludes mappings, so the field raises its invalid error before iterating.
+07	cross	test_utils.test_get_value_from_namedtuple_with_default 如何区分缺失的 z 和值为 None 的 y？被测函数怎样实现这个区别？	缺失的 z 返回默认值 123，已有的 y 保留 None。get_value 的单键路径尝试下标访问，不支持或失败时用 getattr 和默认值。
+08	cross	What result does TestMergeErrors.test_deep_merging_dicts expect, and how does the function under test handle matching dictionary keys to produce it?	It expects field1.field2 to contain [error1, error2]. merge_errors recurses for shared keys and combines the scalar messages in input order.
+09	local	utils._get_value_for_key 在下标访问抛出哪四种异常时回退到属性访问？	KeyError、IndexError、TypeError 和 AttributeError。
+10	local	What does utils.set_value do when a dotted path would descend into an existing non-dictionary value?	It raises ValueError rather than replacing the existing value.
+11	insufficient	What exact HTTP response did the Indigo-942 transfer service return during its last deployment?	Insufficient repository evidence.
+12	insufficient	这份源码能确认 Project Juniper-619 的生产实例上一次重启时的进程号是多少吗？	源码证据不足。

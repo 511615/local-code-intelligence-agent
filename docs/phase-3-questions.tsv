@@ -1,0 +1,21 @@
+id	group	question	expected
+01	en	What does ErrorStore.store_error do to the messages when index is specified?	Wraps the messages in a dictionary keyed by index before merging into stored errors.
+02	zh	merge_errors 收到两个非空列表时返回什么？	按顺序拼接两个列表。
+03	en	Which two keys does class_registry.register use to register a schema class?	The simple class name and the fully qualified module path plus class name.
+04	zh	class_registry.get_class 找到多个同名类且 all 为 False 时会怎样？	抛出 RegistryError，并提示使用完整模块路径。
+05	en	What result does utils.ensure_text_type return for a bytes input?	Decodes bytes as UTF-8 and returns a string.
+06	zh	utils.pluck 如何处理字典列表和指定的 key？	按输入顺序从每个字典取该键的值并返回列表。
+07	en	How does utils.from_timestamp_ms convert its argument before delegating to from_timestamp?	It divides the value by 1000, then calls from_timestamp.
+08	zh	utils.is_collection 会把字符串当作集合吗？	不会，字符串被排除。
+09	en	What does ValidationError.normalized_messages return when messages is already a dictionary?	It returns the dictionary itself.
+10	zh	调用 bool(marshmallow.utils.missing) 会得到什么？	False。
+11	en	What exception does ValidationError.messages_dict raise when the messages are not a dictionary?	TypeError.
+12	zh	utils.is_instance_or_subclass 如何判断 val 是否符合 class_？	满足 isinstance 或者 val 是类型且满足 issubclass。
+13	cross	How is the default schema error key shared between ErrorStore and ValidationError?	ErrorStore imports SCHEMA from exceptions and uses it as the default key. ValidationError uses it as the default field name and for normalized non-dictionary messages.
+14	cross	fields.Nested 使用字符串指定 schema 时调用什么查找函数？查找不到会抛出什么异常？	调用 class_registry.get_class，未找到时抛出 RegistryError。
+15	cross	How does Schema._do_load accumulate errors before raising ValidationError?	It uses an ErrorStore, obtains its errors, and raises ValidationError with the accumulated errors when errors exist.
+16	cross	当 SchemaMeta 注册新建的 schema 类时，哪个模块完成注册，并用哪些键？	class_registry.register 完成注册，使用类名和完整模块限定名。
+17	insufficient	What is the exact number of production requests made by the deployment named Moss-214 last Tuesday?	Insufficient repository evidence.
+18	insufficient	仓库维护者现在坐在哪栋楼的哪个房间？	源码证据不足。
+19	insufficient	What password does the external database use in the Cedar-442 production deployment?	Insufficient repository evidence.
+20	insufficient	2026 年 11 月线上 Blueberry 服务的平均响应时间是多少？	源码证据不足。

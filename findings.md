@@ -1,0 +1,54 @@
+# 本机可行性分析
+
+采样日期 2026-12-09。范围为两份 V1.0 原稿、本机环境探查和上游文档核对。
+
+| 项目 | 本机证据 | 开发决策 |
+|---|---|---|
+| 操作系统 | Windows 10 家庭版 22H2，Build 19045 | Windows 原生交付作为首版基线 |
+| CPU | i9-13900HX，24 核 32 线程 | AST、BM25 和 Embedding 用 CPU。首轮 Embedding 批大小 16，索引与问答串行 |
+| 内存 | 可见约 15.7 GiB，抽样时空闲约 4.5 GiB | 有条件运行。先测整个进程组的内存和换页，按需减小批大小，避免模型加载、索引和长评测同时运行 |
+| GPU | RTX 4060 Laptop，8188 MiB，已占 1622 MiB，驱动 621.40 | 抽样余量约 6566 MiB。7B Q4_K_M 从 4K、单并发起测，8K 作为对照 |
+| 磁盘 | C 盘可用约 201 GiB，D 盘约 2732 GiB | 文档与项目根留在当前工作区，权重、外部数据和大结果可配置到 D 盘 |
+| 工具 | Python 3.13.3 和 3.9、Git、Node/npm、CUDA Toolkit 12.5 的 nvcc 可见。PATH 未发现 uv、CMake、Docker 或 llama-server | 按 TDD 用 Python 3.11 建隔离环境。先试锁定版本的官方 Windows 预编译推理后端，随后验证 GPU 层卸载 |
+| 全文检索 | 本机 Python 3.13 的 SQLite 3.49.1 跑通 FTS5。默认分词能命中 refresh_token 的 refresh，User 检不到 UserService | 在锁定的 Python 3.11 环境复验 FTS5。索引完整标识符与下划线、驼峰拆分词 |
+
+## 显存估算与验证
+
+公开 7B Q4_K_M 权重约 4.68 GB，约 4.36 GiB。按公开模型配置的 28 层、4 个 KV heads、每头 128 维和 FP16 K/V，单并发裸 KV 在 4096 token 时约 224 MiB，在 8192 token 时约 448 MiB。实际峰值还包含计算缓冲、分配对齐、后端开销及系统占用。余量支持做验证，但权重文件大小和裸 KV 估算只能用于排实验优先级。 [官方权重](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/tree/main) · [模型配置](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/raw/main/config.json) · [llama.cpp](https://github.com/ggml-org/llama.cpp)
+
+Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型来源和 SHA-256、实际 GPU 卸载层数，以及各用例显存、系统可用内存、首 Token 延迟和生成吞吐。先跑 GPU 4K，再按结果决定 8K、部分层卸载或更小模型。若 3B 进入备选，先复核所选具体制品许可。 [3B 上游许可证](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct/blob/main/LICENSE)
+
+## 功能和实验结论
+
+- Python 只读闭环可先立项。最大未决项是本地模型在当前 Windows 组合和资源占用下的稳定性与质量。
+- MVP 用 Python AST、SQLite FTS5、同库向量与 NumPy 精确检索，先固定一套片段语料和同一代索引。若规模或延迟达不到门槛，再测 Qdrant Local。从源文档 TDD 的双存储调整为单库存储属于本计划的工程取舍。
+- BGE-small-en-v1.5 作为英文基线。中文是显式待验证指标，直接中文查询和标识符混合查询分组，后续可用同一题集比较候选模型。 [模型卡](https://huggingface.co/BAAI/bge-small-en-v1.5)
+- RepoQA 用于 Python 函数定位对照，跨文件问答和证据质量走独立人工标注。 [RepoQA 任务定义](https://github.com/evalplus/repoqa#-search-needle-function-snf)
+- 自动修改与隔离执行走后续里程碑。Docker 官方 Windows 10 支持矩阵列出的版本为 Enterprise、Pro、Education，本机为 Home。需要独立验证受支持的 Linux 执行环境、隔离和资源预算。 [Docker Desktop Windows 支持要求](https://docs.docker.com/desktop/setup/install/windows-install/)
+
+## 验证状态
+
+已执行硬件与可见工具采集、SQLite 内存库 FTS5 检查、外部文档核对。推理吞吐、VRAM/RAM 峰值、模型与运行时兼容、检索效果和隔离执行均留给相应里程碑实测。
+
+## 2026-12-10 实测更新
+
+在本机现有 Python 3.11.3 的独立虚拟环境通过 FTS5。RTX 4060 Laptop 上使用 llama.cpp b12644 Vulkan 和已验证的 7B Q4_K_M 模型跑通了 4K 和 8K，各 6 次，均完整卸载 29 层。完整指标见 [Phase 0 本机实测](docs/phase-0.md#本机实测)。
+
+本机 CUDA 4K 对照已通过，主包和运行库均通过 SHA-256 校验。Phase 2 使用 CPU 完成 BGE 编码与三路检索评测，ONNX Runtime 1.22.1 在本机加载 DLL 失败，1.20.1 已通过真实模型运行验证。见 [Phase 2 检索与评测](docs/phase-2.md)。
+
+## 2026-12-11 Phase 4.2 就绪核查
+
+- 续接计划时确认项目根目录 `task_plan.md` 是当前唯一计划；无 Git 提交，所有现有项目文件均未跟踪，当前目录没有已提交或暂存改动。
+- Phase 4.2 的既有规格已锁定 A3/A4 的候选次序、同一快照、混合检索、共同 Token 预算及留出集哈希要求；现有 `scripts/evaluate_qa.py` 固定读取 Phase 3 的 20 道调参题，不能直接充当留出评测入口。
+- `backend.answer.collect_evidence` 已接入可选的一跳调用图扩展。评测记录候选来源、次序以及实际入模证据 ID。
+- 独立 Phase 4 留出集已锁定 12 道题和 24 个调用点。核验了固定归档、源码位置和索引对应关系，并冻结题目及标签哈希。哈希见 [Phase 4](docs/phase-4.md#42-留出评测)。
+- 本阶段使用已有固定 Marshmallow 归档及本机 CUDA 4K、Qwen2.5-Coder-7B Q4_K_M 和 BGE CPU 制品；不变更模型或推理参数。
+
+
+## 2026-12-11 Phase 4.3 代码事实
+
+- `build_snapshot` 当前对每个有效 Python 文件执行源码读取、AST 解析、片段生成及全量调用关系收集。发布事务覆盖新证据、关系和 `active` 指针，快照表已有文件 SHA-256 清单。
+- `CallGraph` 的跨模块解析依赖同一快照所有模块的导入、绑定和属性写入事实。仅复制旧调用边无法正确处理变化文件对其他模块的影响。
+- `Retrieval.prepare_vectors` 的完整矩阵键包含快照版本、编码器身份和证据 ID 次序。新版本会改变版本与证据 ID，因此当前快照矩阵不会自动命中。
+- Phase 4.3 已按路径、源文件 SHA-256 和规则身份复用单文件解析事实，并按 BGE 实际输入文本复用向量项。缓存只为加速，解析事实不匹配或损坏时回退到完整解析。缓存表字段布局冲突时停用对应缓存，不覆盖原表。固定 Marshmallow 对照结果见 [Phase 4.3 本机验收](docs/phase-4.3.md#本机验收结果)。
+- 当前工作区没有 Git 提交，既有文件均未跟踪。只读审查前保留现状，未创建提交或分支。

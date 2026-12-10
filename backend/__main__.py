@@ -1,0 +1,99 @@
+"""Run the local code intelligence CLI."""
+
+import argparse
+import asyncio
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import tomllib
+
+from .call_graph import read_calls
+from .retrieval import Retrieval, Settings, STRATEGIES
+from .snapshot import Limits, build_snapshot, read_evidence
+
+
+DEFAULT_CONFIG = Path("configs/mvp.example.toml")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python -m backend")
+    commands = parser.add_subparsers(dest="command", required=True)
+    build = commands.add_parser("index", help="Publish a Python worktree snapshot")
+    build.add_argument("repository", type=Path)
+    build.add_argument("database", type=Path)
+    build.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    listing = commands.add_parser("list", help="List evidence in a snapshot")
+    listing.add_argument("database", type=Path)
+    listing.add_argument("--version")
+    evidence = commands.add_parser("evidence", help="Read source by evidence ID")
+    evidence.add_argument("database", type=Path)
+    evidence.add_argument("id")
+    calls = commands.add_parser("calls", help="Read static call relationships in a snapshot")
+    calls.add_argument("database", type=Path)
+    calls.add_argument("--path", required=True)
+    calls.add_argument("--symbol")
+    calls.add_argument("--definition-line", type=int)
+    calls.add_argument("--direction", choices=("incoming", "outgoing"), default="outgoing")
+    calls.add_argument("--version")
+    calls.add_argument("--limit", type=int, default=100)
+    search = commands.add_parser("search", help="Rank evidence in a published snapshot")
+    search.add_argument("database", type=Path)
+    search.add_argument("query")
+    search.add_argument("--version")
+    search.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    search.add_argument("--strategy", choices=STRATEGIES)
+    search.add_argument("--top-k", type=int)
+    search.add_argument("--model-dir", type=Path)
+    ask = commands.add_parser("ask", help="Answer a question with snapshot citations")
+    ask.add_argument("database", type=Path)
+    ask.add_argument("query")
+    ask.add_argument("--version")
+    ask.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    args = parser.parse_args()
+
+    try:
+        if args.command == "index":
+            with args.config.open("rb") as stream:
+                settings = tomllib.load(stream)["index"]
+            limits = Limits(**{name: settings[name] for name in Limits.__dataclass_fields__})
+            result = build_snapshot(args.repository, args.database, limits)
+        elif args.command == "list":
+            result = read_evidence(args.database, version=args.version)
+        elif args.command == "calls":
+            result = read_calls(args.database, args.path, args.symbol, direction=args.direction,
+                                definition_line=args.definition_line, version=args.version,
+                                limit=args.limit)
+        elif args.command == "search":
+            result = search_snapshot(args)
+        elif args.command == "ask":
+            from .answer import ask as ask_snapshot
+
+            with args.config.open("rb") as stream:
+                config = tomllib.load(stream)
+            result = asyncio.run(ask_snapshot(args.database, args.query, config, args.version))
+        else:
+            result = read_evidence(args.database, evidence_id=args.id)
+    except (OSError, ValueError, KeyError, ImportError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
+        parser.exit(1, f"{error}\n")
+    print(json.dumps(result, ensure_ascii=True, indent=2))
+
+
+def search_snapshot(args):
+    with args.config.open("rb") as stream:
+        config = tomllib.load(stream)
+    settings = Settings(**config["retrieval"])
+    settings = replace(settings, strategy=args.strategy or settings.strategy,
+                       top_k=settings.top_k if args.top_k is None else args.top_k)
+    with Retrieval(args.database, args.version) as retrieval:
+        encoder = None
+        if settings.strategy != "bm25" and args.query.strip() and retrieval.rows:
+            from .embedding import BgeEncoder
+
+            encoder = BgeEncoder(args.model_dir or Path(config["project"]["data_dir"]) / "bge")
+        return retrieval.search(args.query, settings, encoder)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="local-session" content="__LOCAL_SESSION__">
+  <title>本地代码问答</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script defer src="/assets/app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>本地代码问答</h1>
+    <div class="repository">
+      <div><strong id="repository"></strong><p id="snapshot" role="status"></p></div>
+      <button id="index" type="button" disabled>导入仓库</button>
+    </div>
+  </header>
+  <form id="ask">
+    <label for="question">关于这个仓库，你想了解什么？</label>
+    <textarea id="question" maxlength="8192" rows="4" required></textarea>
+    <div class="actions">
+      <button id="submit" disabled>提问</button>
+      <button type="button" id="cancel" hidden>停止生成</button>
+    </div>
+  </form>
+  <p id="status" role="status"></p>
+  <section id="result" hidden>
+    <h2>回答</h2>
+    <div id="answer"></div>
+    <p id="usage"></p>
+    <div class="citations" id="citations"></div>
+    <section id="evidence" tabindex="-1" hidden>
+      <h2 id="location">源码</h2>
+      <pre id="source"></pre>
+    </section>
+  </section>
+</main>
+</body>
+</html>

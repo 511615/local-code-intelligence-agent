@@ -1,0 +1,36 @@
+schema_version = 1
+
+[project]
+data_dir = "./data"
+
+[server]
+host = "127.0.0.1"
+port = 8000
+
+[index]
+language = "python"
+max_files = 2000
+max_chunks = 20000
+max_file_bytes = 262144
+
+[retrieval]
+strategy = "vector"
+top_k = 10
+rrf_k = 60
+embedding_model = "BAAI/bge-small-en-v1.5"
+embedding_device = "cpu"
+embedding_batch_size = 16
+
+[inference]
+base_url = "http://127.0.0.1:8080"
+context_tokens = 4096
+max_input_tokens = 3072
+max_output_tokens = 512
+parallel = 1
+request_timeout_seconds = 120
+
+[features]
+call_evidence = false
+allow_network_import = false
+allow_edit = false
+allow_test_execution = false

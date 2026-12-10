@@ -1,0 +1,28 @@
+:root {
+  color-scheme: light;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  background: #eef2ed;
+  color: #172f2a;
+  line-height: 1.55;
+}
+body { margin: 0; }
+main { max-width: 52rem; margin: auto; padding: clamp(1rem, 5vw, 3rem); }
+h1 { font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.04em; margin: 0 0 1.25rem; }
+h2 { margin: 0 0 .75rem; font-size: 1.1rem; }
+.repository, form, #result { padding: 1.25rem; border: 1px solid #c5d1c8; background: #fafcf8; }
+.repository { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 1rem; }
+#snapshot, #usage { margin: .3rem 0 0; color: #465f54; font-size: .87rem; }
+form { margin-top: 1rem; }
+label { font-weight: bold; }
+textarea { box-sizing: border-box; display: block; width: 100%; margin: .6rem 0; padding: .65rem; resize: vertical; font: inherit; border: 1px solid #a9bbb0; background: white; }
+button { cursor: pointer; font: inherit; color: #fafcf8; background: #245348; padding: .45rem .9rem; border: 1px solid #245348; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, textarea:focus-visible { outline: 2px solid #245348; outline-offset: 3px; }
+#answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.citations { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+.citations button, #cancel { background: #fafcf8; color: #245348; overflow-wrap: anywhere; }
+#evidence { margin-top: 1rem; border-top: 1px solid #c5d1c8; padding-top: 1rem; }
+pre { padding: 1rem; overflow: auto; background: #e7eee7; font-family: Consolas, monospace; }
+[hidden] { display: none; }
+.repository > div, .citations button { min-width: 0; max-width: 100%; }
+#location, #repository, #status { overflow-wrap: anywhere; }

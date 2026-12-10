@@ -1,0 +1,188 @@
+"""Run the frozen Phase 4.2 comparison with a dedicated local CUDA server."""
+
+import argparse
+import asyncio
+from collections import Counter
+from contextlib import closing
+import csv
+from hashlib import file_digest
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import sqlite3
+import subprocess
+import tomllib
+
+import httpx
+
+from backend.answer import ask
+from backend.call_graph import RULE_VERSION
+from backend.embedding import BgeEncoder
+from backend.snapshot import digest, read_evidence
+from scripts.evaluate_qa import COMMIT, MANIFEST_SHA256, MODEL_SHA256
+
+QUESTIONS = Path("docs/phase-4-holdout.tsv")
+LABELS = Path("docs/phase-4-call-labels.json")
+FIXTURES = {
+    QUESTIONS: "1b878344c3104de202f7d06224cb55d80605c140fff73ca1d3c1c3efdf95e113",
+    LABELS: "8f4f1e88ba25cde5eaf3ac48d20415960999c1fd5b4c2085943f8236aa17d738",
+}
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def labeled_calls(database):
+    uri = database.resolve().as_uri() + "?mode=ro"
+    labels = json.loads(LABELS.read_text(encoding="utf-8"))
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("BEGIN")
+        version, = db.execute("SELECT version FROM active").fetchone()
+        manifest = db.execute("SELECT path, sha256 FROM manifest WHERE version=? ORDER BY path",
+                              (version,)).fetchall()
+        if digest(manifest) != MANIFEST_SHA256:
+            raise ValueError("Snapshot does not match the fixed Marshmallow source archive")
+        if not db.execute("SELECT 1 FROM call_builds WHERE version=?", (version,)).fetchone():
+            raise ValueError("Re-index the fixed archive to publish its call graph")
+        rows = []
+        for label in labels:
+            status, expression, target_path, name, line = db.execute("""
+                SELECT calls.status, calls.expression, dst.path, dst.name, dst.definition_line
+                FROM call_sites AS calls
+                JOIN call_scopes AS src ON src.version=calls.version AND src.scope=calls.caller
+                LEFT JOIN call_scopes AS dst ON dst.version=calls.version AND dst.scope=calls.callee
+                WHERE calls.version=? AND src.path=? AND calls.start_line=? AND calls.start_col=?
+                """, (version, label["path"], label["line"], label["col"])).fetchone()
+            if expression is not None and expression != label["expression"]:
+                raise ValueError(f"Unexpected call expression at {label['path']}:{label['line']}")
+            target = [target_path, name, line] if status == "resolved" else None
+            rows.append({**label, "status": status, "actual_target": target})
+    counts = Counter(row["status"] for row in rows)
+    targets = sum(row["target"] is not None for row in rows)
+    correct = sum(row["target"] is not None and row["target"] == row["actual_target"] for row in rows)
+    return version, {"labeled": len(rows), "status_counts": dict(counts), "correct": correct,
+                     "precision": [correct, counts["resolved"]], "coverage": [correct, targets], "rows": rows}
+
+
+async def wait_for_model(process, url, key):
+    async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=2,
+                                 headers={"Authorization": f"Bearer {key}"}) as client:
+        for _ in range(60):
+            if process.poll() is not None:
+                raise RuntimeError("CUDA server exited while loading. Read the server log.")
+            try:
+                response = await client.get("/props")
+                if response.is_success and response.json().get("total_slots") == 1:
+                    return
+            except httpx.TransportError:
+                pass
+            await asyncio.sleep(1)
+    raise RuntimeError("CUDA server was not ready within 60 checks")
+
+
+async def run_pairs(args, config, version):
+    with QUESTIONS.open(encoding="utf-8", newline="") as stream:
+        questions = list(csv.DictReader(stream, delimiter="\t"))
+    # Warm the shared embedding cache and GPU with a question outside the held-out set.
+    await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
+    rows = []
+    for number, question in enumerate(questions):
+        runs = {}
+        order = ("A3", "A4") if number % 2 == 0 else ("A4", "A3")
+        for arm in order:
+            settings = {**config, "features": {**config.get("features", {}), "call_evidence": arm == "A4"}}
+            trace = {}
+            fragments = []
+
+            async def capture(text):
+                fragments.append(text)
+
+            result = await ask(args.database, question["question"], settings, version,
+                               on_delta=capture, trace=trace)
+            sources = []
+            for ref in result["references"]:
+                source = read_evidence(args.database, evidence_id=ref["id"])
+                fields = ("version", "path", "start_line", "end_line")
+                if (source["version"] != version or ref["id"] not in trace["prompt_evidence_ids"]
+                        or any(source[field] != ref[field] for field in fields)
+                        or len(source["source"].split("\n")) != ref["end_line"] - ref["start_line"] + 1):
+                    raise ValueError(f"Invalid citation in question {question['id']} {arm}")
+                sources.append(source)
+            runs[arm] = {**result, **trace, "raw_output": "".join(fragments), "verified_sources": sources}
+            print(f"{question['id']} {arm}: {result['status']}", flush=True)
+        rows.append({**question, "order": order, "runs": runs})
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("database", type=Path)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--server", type=Path, required=True)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--config", type=Path, default=Path("configs/mvp.example.toml"))
+    args = parser.parse_args()
+    for path, expected in FIXTURES.items():
+        if sha256(path) != expected:
+            raise ValueError(f"Frozen fixture checksum mismatch: {path}")
+    with args.config.open("rb") as stream:
+        config = tomllib.load(stream)
+    config["retrieval"]["strategy"] = "hybrid"
+    inference = config["inference"]
+    if (inference["context_tokens"], inference["max_input_tokens"], inference["max_output_tokens"],
+            inference["parallel"]) != (4096, 3072, 512, 1):
+        raise ValueError("Phase 4.2 requires the frozen 4K inference budgets and one slot")
+    version, edges = labeled_calls(args.database)
+    model_hash = sha256(args.model)
+    if model_hash != MODEL_SHA256:
+        raise ValueError("Unexpected inference model SHA-256")
+    server = str(args.server.resolve(strict=True))
+    build = subprocess.run([server, "--version"], check=True, capture_output=True, text=True)
+    runtime = (build.stdout + build.stderr).strip()
+    if not re.search(r"\bbuild 12644, commit 94f3af3d0\b", runtime):
+        raise ValueError("Unexpected llama.cpp runtime build")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    inference["base_url"] = f"http://127.0.0.1:{port}"
+    key = secrets.token_urlsafe(32)
+    os.environ["LCIA_INFERENCE_API_KEY"] = key
+    command = [server, "--model", str(args.model.resolve()), "--host", "127.0.0.1", "--port", str(port),
+               "--ctx-size", "4096", "--parallel", "1", "--device", "CUDA0", "--n-gpu-layers", "99",
+               "--batch-size", "256", "--ubatch-size", "128", "--offline", "--api-key", key]
+    log = args.report.with_suffix(".server.log")
+    if args.report.exists():
+        raise FileExistsError(args.report)
+    with log.open("xb") as stream:
+        with subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            async def run():
+                await wait_for_model(process, inference["base_url"], key)
+                return await run_pairs(args, config, version)
+
+            try:
+                rows = asyncio.run(run())
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+    logs = log.read_text(encoding="utf-8", errors="replace")
+    settings = {"retrieval": config["retrieval"], "inference": {
+        field: value for field, value in inference.items() if field != "base_url"
+    }}
+    result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,
+              "fixture_sha256": {path.name: value for path, value in FIXTURES.items()},
+              "model_sha256": model_hash, "runtime": runtime, "runtime_sha256": sha256(args.server),
+              "requested_device": "CUDA0", "gpu_layer_offload": "verified" if "offloaded 29/29 layers" in logs
+              else "unverified in server log", "encoder": BgeEncoder.identity, "call_rule": RULE_VERSION,
+              "settings": settings, "settings_sha256": digest(settings), "call_labels": edges, "questions": rows}
+    with args.report.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    main()

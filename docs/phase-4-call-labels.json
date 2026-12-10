@@ -1,0 +1,246 @@
+[
+  {
+    "path": "tests/test_utils.py",
+    "line": 228,
+    "col": 4,
+    "expression": "assert_date_equal",
+    "target": [
+      "tests/base.py",
+      "assert_date_equal",
+      65
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 212,
+    "col": 4,
+    "expression": "assert_time_equal",
+    "target": [
+      "tests/base.py",
+      "assert_time_equal",
+      71
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 220,
+    "col": 4,
+    "expression": "assert_time_equal",
+    "target": [
+      "tests/base.py",
+      "assert_time_equal",
+      71
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 210,
+    "col": 13,
+    "expression": "utils.from_iso_time",
+    "target": [
+      "src/marshmallow/utils.py",
+      "from_iso_time",
+      170
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 226,
+    "col": 13,
+    "expression": "utils.from_iso_date",
+    "target": [
+      "src/marshmallow/utils.py",
+      "from_iso_date",
+      184
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 43,
+    "col": 11,
+    "expression": "utils.get_value",
+    "target": [
+      "src/marshmallow/utils.py",
+      "get_value",
+      262
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 45,
+    "col": 11,
+    "expression": "utils.get_value",
+    "target": [
+      "src/marshmallow/utils.py",
+      "get_value",
+      262
+    ]
+  },
+  {
+    "path": "tests/test_utils.py",
+    "line": 209,
+    "col": 16,
+    "expression": "t.isoformat",
+    "target": null
+  },
+  {
+    "path": "tests/test_deserialization.py",
+    "line": 846,
+    "col": 8,
+    "expression": "assert_date_equal",
+    "target": [
+      "tests/base.py",
+      "assert_date_equal",
+      65
+    ]
+  },
+  {
+    "path": "tests/test_error_store.py",
+    "line": 141,
+    "col": 63,
+    "expression": "merge_errors",
+    "target": [
+      "src/marshmallow/error_store.py",
+      "merge_errors",
+      28
+    ]
+  },
+  {
+    "path": "src/marshmallow/schema.py",
+    "line": 673,
+    "col": 20,
+    "expression": "set_value",
+    "target": [
+      "src/marshmallow/utils.py",
+      "set_value",
+      298
+    ]
+  },
+  {
+    "path": "src/marshmallow/schema.py",
+    "line": 606,
+    "col": 19,
+    "expression": "is_collection",
+    "target": [
+      "src/marshmallow/utils.py",
+      "is_collection",
+      56
+    ]
+  },
+  {
+    "path": "src/marshmallow/schema.py",
+    "line": 613,
+    "col": 24,
+    "expression": "self._deserialize",
+    "target": [
+      "src/marshmallow/schema.py",
+      "Schema._deserialize",
+      575
+    ]
+  },
+  {
+    "path": "src/marshmallow/schema.py",
+    "line": 657,
+    "col": 27,
+    "expression": "field_obj.deserialize",
+    "target": null
+  },
+  {
+    "path": "src/marshmallow/fields.py",
+    "line": 777,
+    "col": 15,
+    "expression": "utils.is_collection",
+    "target": [
+      "src/marshmallow/utils.py",
+      "is_collection",
+      56
+    ]
+  },
+  {
+    "path": "src/marshmallow/fields.py",
+    "line": 784,
+    "col": 30,
+    "expression": "self.inner.deserialize",
+    "target": null
+  },
+  {
+    "path": "src/marshmallow/fields.py",
+    "line": 893,
+    "col": 15,
+    "expression": "utils.ensure_text_type",
+    "target": [
+      "src/marshmallow/utils.py",
+      "ensure_text_type",
+      242
+    ]
+  },
+  {
+    "path": "src/marshmallow/fields.py",
+    "line": 899,
+    "col": 19,
+    "expression": "utils.ensure_text_type",
+    "target": [
+      "src/marshmallow/utils.py",
+      "ensure_text_type",
+      242
+    ]
+  },
+  {
+    "path": "src/marshmallow/utils.py",
+    "line": 274,
+    "col": 15,
+    "expression": "_get_value_for_keys",
+    "target": [
+      "src/marshmallow/utils.py",
+      "_get_value_for_keys",
+      279
+    ]
+  },
+  {
+    "path": "src/marshmallow/utils.py",
+    "line": 281,
+    "col": 15,
+    "expression": "_get_value_for_key",
+    "target": [
+      "src/marshmallow/utils.py",
+      "_get_value_for_key",
+      288
+    ]
+  },
+  {
+    "path": "src/marshmallow/utils.py",
+    "line": 316,
+    "col": 8,
+    "expression": "set_value",
+    "target": [
+      "src/marshmallow/utils.py",
+      "set_value",
+      298
+    ]
+  },
+  {
+    "path": "src/marshmallow/utils.py",
+    "line": 290,
+    "col": 15,
+    "expression": "getattr",
+    "target": null
+  },
+  {
+    "path": "src/marshmallow/utils.py",
+    "line": 179,
+    "col": 46,
+    "expression": "kw['microsecond'].ljust",
+    "target": null
+  },
+  {
+    "path": "src/marshmallow/error_store.py",
+    "line": 51,
+    "col": 34,
+    "expression": "merge_errors",
+    "target": [
+      "src/marshmallow/error_store.py",
+      "merge_errors",
+      28
+    ]
+  }
+]
