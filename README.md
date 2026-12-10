@@ -1,5 +1,7 @@
 # Local Code Intelligence Agent
 
+[GitHub 仓库](https://github.com/511615/local-code-intelligence-agent)
+
 面向本地 Python Git 仓库的只读代码理解助手。Phase 0 已完成，本机已验收 4K 和 8K Vulkan GPU 推理。本机也通过 4K CUDA 对照。仓库快照、源码证据与三路检索可通过 CLI 使用。本地流式问答和源码跳转可通过浏览器使用。重新运行 `index` 后可用 `calls` 查询当前快照中的 Python 直接调用及调用者。复用同一个索引数据库时，后续 `index` 会复用未变化文件的解析结果，向量检索会复用已计算过的相同片段向量。
 
 | 文件 | 用途 |
