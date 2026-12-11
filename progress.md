@@ -162,3 +162,10 @@
 - 清理临时 rootfs、镜像打包归档、夹具目录和探针容器，保留本机已导入的最小测试镜像供下一阶段复用。
 - `.venv311/Scripts/python.exe -m unittest discover -s tests -v` 通过 66/66。`pip check`、`node --check backend/ui/app.js` 和 `git diff --check` 通过。临时资源限制和非零退出码夹具分别按预期终止。
 - 下一包为 Phase 5.1 固定命令的隔离测试执行。
+
+## 2026-12-11 Phase 5.1 方案与环境核查
+
+- 续接根目录唯一计划，项目工作区初始干净，`main` 与本机 `origin/main` 指针一致。`git fetch --quiet` 因 GitHub 连接被重置失败，本轮继续本地实现，推送前重试同步。
+- 已确认 WSL 发行版 `Ubuntu-24.04`、rootless Podman 4.9.3、cgroup v2 与本机 Phase 5.0 镜像 ID。当前最小镜像只有 Python 3.12.3，没有 Git、pip、NumPy、FastAPI 或 HTTPX，不能直接运行本项目测试。
+- WSL 配置关闭 Windows 磁盘自动挂载和互操作。Phase 5.1 采用从 Git 固定提交读取文件对象、受限打包并经 WSL 标准输入传输到 WSL 私有临时目录的方式，不要求开放 Windows 目录。
+- 新增规格固定单文件候选、交互确认、`unittest discover` 唯一命令、离线测试镜像、输出上限、执行时限与容器资源上限。规格已写入 [Phase 5.1](docs/phase-5.1.md)，开始实现。

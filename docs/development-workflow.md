@@ -27,6 +27,7 @@
 - Phase 0 初始化 Git、Python 3.11 隔离环境和依赖清单，安装验证后锁定直接及传递依赖。llama.cpp 与 GGUF 单独记录发布标签、平台制品和校验值。
 - 预定目录为 `backend/`、`tests/`、`scripts/`。UI 起步时增加 `frontend/`，实际构建成功后登记 Node 与依赖锁。
 - Phase 1 实际测试入口见 [Phase 1 验证](phase-1.md#验证)，目前用 Python 标准库 unittest。后续采用 pytest 时，建议局部入口为 `python -m pytest tests/unit/<对应文件>.py -q`，集成入口为 `python -m pytest tests/integration -q`。引入 Ruff 后，格式和检查入口为 `python -m ruff format --check .` 与 `python -m ruff check .`。这些是待建立的入口，Phase 0–1 应记录实际命令。
+- Phase 5.1 的隔离测试入口固定为 `python3 -I -B -m unittest discover -s tests -t . -v`，由 `backend test-run` 生成并执行。运行前显示基线、差异、命令和资源限制，交互确认后才启动。
 - 进程默认绑定回环地址；浏览器接口采用同源部署或明确来源限制。API 错误对用户说明索引未就绪、证据过期、任务取消、模型不可用或请求超限。日志保留执行元数据，默认避开源码正文和凭证。
 
 ## 需求变更

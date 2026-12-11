@@ -31,6 +31,17 @@
 
 下一工作包见开发计划，实际结果见进度记录。索引与检索使用配置模板。检索依赖锁见 requirements-retrieval.txt。
 
+### 隔离测试预览
+
+Phase 5.1 的命令行入口只接受 Git HEAD 上的单个 Python 文件精确替换。它先打印基线、差异、固定测试命令和资源限制。交互式确认后，从 Git 对象创建一次性 WSL 副本，在本机固定的 rootless Podman 镜像中运行 `unittest`，测试结束后清理副本。运行前需先构建本机测试镜像。
+
+```powershell
+./scripts/phase5_build_image.ps1
+./.venv311/Scripts/python.exe -m backend test-run ./example-repo src/example.py --old 'return 1' --new 'return 2'
+```
+
+命令不会写回用户工作区，也不接受任意 shell 命令。测试容器关闭网络，副本以只读方式挂载，并限制输出、时长、CPU、内存、进程数和临时磁盘。
+
 如需试用调用关系辅助问答，在本地配置启用 `features.call_evidence`，并在提问时指定限定符号。CLI 和网页共用此配置。运行与评测指引见 [Phase 4.2](docs/phase-4.md#42-留出评测)。
 
 ### 历史问答追问

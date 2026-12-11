@@ -1,0 +1,31 @@
+ARG BASE_IMAGE=localhost/lcia-phase5:noble
+FROM ${BASE_IMAGE}
+
+ARG SANDBOX_REQUIREMENTS_SHA256
+ARG SANDBOX_BASE_IMAGE_ID
+
+LABEL org.local-code-intelligence-agent.sandbox.phase="5.1" \
+      org.local-code-intelligence-agent.sandbox.base-image-id="${SANDBOX_BASE_IMAGE_ID}" \
+      org.local-code-intelligence-agent.sandbox.requirements-sha256="${SANDBOX_REQUIREMENTS_SHA256}"
+
+USER 0:0
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+COPY requirements-qa.txt /opt/lcia/requirements-qa.txt
+COPY requirements-retrieval.txt /opt/lcia/requirements-retrieval.txt
+
+RUN mkdir -p /tmp /var/lib/apt/lists/partial \
+    && chmod 1777 /tmp \
+    && printf 'deb http://archive.ubuntu.com/ubuntu noble main universe\n' > /etc/apt/sources.list \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates git python3-pip \
+    && python3 -m pip install --break-system-packages --no-cache-dir \
+        --requirement /opt/lcia/requirements-qa.txt \
+        --requirement /opt/lcia/requirements-retrieval.txt \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /opt/lcia
+
+WORKDIR /workspace
+ENV HOME=/tmp

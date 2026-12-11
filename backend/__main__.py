@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tomllib
 
 from .call_graph import read_calls, trace_calls
@@ -76,6 +77,11 @@ def main():
     edit_preview.add_argument("path")
     edit_preview.add_argument("--old", required=True)
     edit_preview.add_argument("--new", required=True)
+    test_run = commands.add_parser("test-run", help="Run the fixed test command in the isolated sandbox")
+    test_run.add_argument("repository", type=Path)
+    test_run.add_argument("path")
+    test_run.add_argument("--old", required=True)
+    test_run.add_argument("--new", required=True)
     args = parser.parse_args()
     if args.command == "analyze":
         start_options = (args.path, args.symbol, args.question, args.definition_line,
@@ -115,12 +121,49 @@ def main():
             from .editing import preview_edit
 
             result = preview_edit(args.repository, args.path, args.old, args.new)
+        elif args.command == "test-run":
+            from .sandbox import FIXED_TEST_COMMAND, SandboxLimits, prepare_test_request, run_isolated_tests
+
+            request = prepare_test_request(args.repository, args.path, args.old, args.new)
+            limits = SandboxLimits()
+            print(json.dumps({
+                "status": "approval_required",
+                "base_revision": request.base_revision,
+                "path": request.path,
+                "diff": request.diff,
+                "command": list(FIXED_TEST_COMMAND),
+                "limits": {
+                    "timeout_seconds": limits.timeout_seconds,
+                    "output_bytes": limits.output_bytes,
+                    "memory": limits.memory,
+                    "cpus": limits.cpus,
+                    "pids": limits.pids,
+                    "temporary_disk": limits.tmpfs,
+                    "shared_memory": limits.shm_size,
+                    "maximum_files": limits.max_files,
+                    "maximum_snapshot_bytes": limits.max_snapshot_bytes,
+                    "maximum_file_bytes": limits.max_file_bytes,
+                },
+            }, ensure_ascii=True, indent=2))
+            if not sys.stdin.isatty():
+                print("Interactive confirmation is required. No test was started.", file=sys.stderr)
+                return
+            try:
+                confirmed = input("Run this fixed test command in the isolated container? Type y to continue: ")
+            except EOFError:
+                confirmed = ""
+            if confirmed.strip().lower() != "y":
+                print("Test run cancelled before the container started.", file=sys.stderr)
+                return
+            result = run_isolated_tests(request, approved=True, limits=limits)
         else:
             result = read_evidence(args.database, evidence_id=args.id)
     except (OSError, ValueError, KeyError, ImportError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=True, indent=2))
     if args.command == "analyze" and result["status"] == "failed":
+        parser.exit(1)
+    if args.command == "test-run" and result["status"] in ("failed", "timeout", "cancelled", "output_limit"):
         parser.exit(1)
 
 

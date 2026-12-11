@@ -12,8 +12,8 @@ from .snapshot import Limits, git
 MAX_SOURCE_BYTES = Limits().max_file_bytes
 
 
-def preview_edit(repository: Path, path: str, old_text: str, new_text: str) -> dict:
-    """Return a diff from Git objects without checking out or running repository code."""
+def prepare_edit(repository: Path, path: str, old_text: str, new_text: str) -> tuple[dict, bytes]:
+    """Return a committed-source preview and the replacement file bytes."""
     portable = PurePosixPath(path)
     if (not portable.parts or portable.is_absolute() or portable.as_posix() != path
             or any(part in {'.', '..'} for part in portable.parts)
@@ -28,7 +28,7 @@ def preview_edit(repository: Path, path: str, old_text: str, new_text: str) -> d
     try:
         if git(root, 'rev-parse', '--show-prefix').stdout.strip():
             raise ValueError('Pass the Git worktree root')
-        options = ('--no-lazy-fetch', '--no-replace-objects', '--literal-pathspecs')
+        options = ('--no-replace-objects', '--literal-pathspecs')
         revision = git(root, *options, 'rev-parse', '--verify', 'HEAD^{commit}').stdout.decode('ascii').strip()
         entry = git(root, *options, 'ls-tree', '-z', revision, '--', path).stdout
         metadata, separator, name = entry.partition(b'\t')
@@ -47,11 +47,19 @@ def preview_edit(repository: Path, path: str, old_text: str, new_text: str) -> d
     if '\0' in original or position == -1 or original.find(old_text, position + 1) != -1:
         raise ValueError('The old text must occur exactly once in the committed UTF-8 file')
     edited = original.replace(old_text, new_text, 1)
-    if len(edited.encode('utf-8')) > MAX_SOURCE_BYTES:
+    edited_bytes = edited.encode('utf-8')
+    if len(edited_bytes) > MAX_SOURCE_BYTES:
         raise ValueError('The edited text exceeds the file size limit')
 
     diff = []
     for line in unified_diff(StringIO(original).readlines(), StringIO(edited).readlines(),
                              fromfile=f'a/{path}', tofile=f'b/{path}'):
         diff.append(line if line.endswith('\n') else line + '\n\\ No newline at end of file\n')
-    return {'status': 'preview', 'base_revision': revision, 'path': path, 'diff': ''.join(diff)}
+    result = {'status': 'preview', 'base_revision': revision, 'path': path, 'diff': ''.join(diff)}
+    return result, edited_bytes
+
+
+def preview_edit(repository: Path, path: str, old_text: str, new_text: str) -> dict:
+    """Return a diff from Git objects without checking out or running repository code."""
+    preview, _ = prepare_edit(repository, path, old_text, new_text)
+    return preview
