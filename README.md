@@ -16,6 +16,7 @@
 | [Phase 4.3 增量索引与向量复用](docs/phase-4.3.md) | 缓存规则、兼容边界和本机验收 |
 | [Phase 4.5 可恢复的调用链解释](docs/phase-4.5.md) | `analyze` 命令、任务恢复规则和验收 |
 | [Phase 4.6 网页问答历史](docs/phase-4.6.md) | 按需保存、历史引用和删除 |
+| [Phase 5.0 修改预览](docs/phase-5.0.md) | 命令行差异预览和测试环境核查 |
 | [开发流程](docs/development-workflow.md) | 任务契约、分支、测试、发布 |
 | [MVP 验收与评测](docs/acceptance.md) | 样本协议、量化标准、用户验收 |
 | [配置](configs/mvp.example.toml) · [配置约定](configs/README.md) | Windows 4K 候选参数与配置加载契约 |

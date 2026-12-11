@@ -6,11 +6,11 @@
 
 ## Next Step
 
-确认 [Phase 4.7](docs/phase-4.7.md) 的追问入口和摘要预算，再实现并完成固定多轮题集的对照评测。
+验证受限的 Linux 容器执行环境，满足隔离条件后再接入真实仓库测试。
 
 ## Current Phase
 
-Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.6 已完成，Phase 4 仍在推进。实际验证与交付记录见 [progress.md](progress.md)。
+Phase 0 至 Phase 4.7 已完成。Phase 5 已交付命令行差异预览和本机环境核查，隔离执行待验证。实际验证与交付记录见 [progress.md](progress.md)。
 
 ## Phases
 
@@ -50,7 +50,7 @@ Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.6 已完成，Phase 4 仍在推�
 - 在同一固定仓库完成 [验收与评测](docs/acceptance.md)。引用有效性、越权读取防护、离线运行与三路报告均通过后发布 MVP。
 
 ### Phase 4: 调用关系与多步只读分析
-- **Status:** in_progress
+- **Status:** complete
 - 复用符号与证据层，解析可唯一确定的同模块和显式导入调用，保留调用点和解析状态。固定步骤先用顺序函数和持久化状态验证恢复，后续出现分支调度需求时再复评 LangGraph。
 - 4.1 调用索引、4.2 调用关系辅助问答及 4.3 增量索引与向量复用均已完成本机验收。详见 [Phase 4](docs/phase-4.md) 和 [Phase 4.3](docs/phase-4.3.md#本机验收结果)。
 - 4.3 已实现并验证增量重建与向量复用。缓存规则、本机结果及复跑口径见 [Phase 4.3](docs/phase-4.3.md)。
@@ -61,8 +61,9 @@ Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.6 已完成，Phase 4 仍在推�
 - 已交付显式单条历史追问、同快照补充检索、模型预算与页面状态。12 题对照的正确率和证据支持率均与独立提问持平。结果见 [Phase 4.7 本机验收](docs/phase-4.7.md#本机验收结果)。
 
 ### Phase 5: 有限修改、隔离测试与产品化
-- **Status:** pending
-- 先完成受支持的隔离环境可行性验证，再审定编辑与测试范围、临时工作副本、授权失效、超时回收及失败回执。评测使用有限、合规的常规维护任务。
+- **Status:** in_progress
+- Phase 5.0 已交付基于 Git 提交的命令行差异预览。临时副本测试仅通过自建夹具验证。规格与验收见 [Phase 5.0](docs/phase-5.0.md)。
+- 下一包先验证容器隔离与资源上限。真实仓库测试、网页审批和安全回写依序验收。
 - 独立核算 SWE-bench 和完整多页面 UI 的范围。以安装复现、演示和运行报告收尾。
 
 ## Decisions Made

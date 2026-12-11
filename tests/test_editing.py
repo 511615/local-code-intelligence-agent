@@ -1,0 +1,54 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from backend.editing import preview_edit
+from backend.snapshot import git
+
+
+class EditPreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(TemporaryDirectory()))
+        git(self.repo, 'init', '--quiet', '--template=')
+        self.source = self.repo / 'calculator.py'
+        self.source.write_bytes(b'VALUE = 1\nOTHER = 1\n# aaa\n')
+        git(self.repo, 'add', '--', self.source.name)
+        git(self.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '--quiet', '--no-verify', '-m', 'fixture')
+        self.revision = git(self.repo, 'rev-parse', 'HEAD').stdout.decode().strip()
+
+    def test_preview_uses_head_and_preserves_local_edit(self):
+        self.source.write_bytes(b'VALUE = 99\nOTHER = 1\n')
+        before = git(self.repo, 'status', '--porcelain').stdout
+        result = preview_edit(self.repo, self.source.name, 'VALUE = 1', 'VALUE = 2')
+        self.assertEqual(result['base_revision'], self.revision)
+        self.assertIn('-VALUE = 1\n+VALUE = 2\n', result['diff'])
+        self.assertEqual(self.source.read_bytes(), b'VALUE = 99\nOTHER = 1\n')
+        self.assertEqual(git(self.repo, 'status', '--porcelain').stdout, before)
+
+    def test_rejects_ambiguous_or_missing_old_text(self):
+        for old in ('1', 'aa', 'missing', ''):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                preview_edit(self.repo, self.source.name, old, 'replacement')
+
+    def test_rejects_paths_outside_the_supported_scope(self):
+        (self.repo / 'new.py').write_bytes(b'VALUE = 1\n')
+        for path in ('../calculator.py', './calculator.py', 'new.py', '*.py', '.git/config'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                preview_edit(self.repo, path, 'VALUE = 1', 'VALUE = 2')
+
+    def test_git_diff_marks_missing_final_newline(self):
+        result = preview_edit(self.repo, self.source.name, '# aaa\n', '# bbb')
+        self.assertTrue(result['diff'].endswith('+# bbb\n\\ No newline at end of file\n'))
+
+    def test_cli_returns_json_without_writing_to_the_repository(self):
+        result = subprocess.run(
+            [sys.executable, '-m', 'backend', 'edit-preview', str(self.repo), self.source.name,
+             '--old', 'VALUE = 1', '--new', 'VALUE = 2'],
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        self.assertEqual(json.loads(result.stdout)['status'], 'preview')
+        self.assertEqual(git(self.repo, 'status', '--porcelain').stdout, b'')

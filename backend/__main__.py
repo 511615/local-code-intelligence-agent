@@ -71,6 +71,11 @@ def main():
     analyze.add_argument("--depth", type=int)
     analyze.add_argument("--limit", type=int)
     analyze.add_argument("--config", type=Path)
+    edit_preview = commands.add_parser("edit-preview", help="Preview an exact edit against Git HEAD")
+    edit_preview.add_argument("repository", type=Path)
+    edit_preview.add_argument("path")
+    edit_preview.add_argument("--old", required=True)
+    edit_preview.add_argument("--new", required=True)
     args = parser.parse_args()
     if args.command == "analyze":
         start_options = (args.path, args.symbol, args.question, args.definition_line,
@@ -106,6 +111,10 @@ def main():
             result = asyncio.run(ask_snapshot(args.database, args.query, config, args.version))
         elif args.command == "analyze":
             result = analyze_snapshot(args)
+        elif args.command == "edit-preview":
+            from .editing import preview_edit
+
+            result = preview_edit(args.repository, args.path, args.old, args.new)
         else:
             result = read_evidence(args.database, evidence_id=args.id)
     except (OSError, ValueError, KeyError, ImportError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
