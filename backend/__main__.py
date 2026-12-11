@@ -163,7 +163,7 @@ def main():
     print(json.dumps(result, ensure_ascii=True, indent=2))
     if args.command == "analyze" and result["status"] == "failed":
         parser.exit(1)
-    if args.command == "test-run" and result["status"] in ("failed", "timeout", "cancelled", "output_limit"):
+    if args.command == "test-run" and result["status"] in ("failed", "timeout", "cancelled", "output_limit", "execution_error"):
         parser.exit(1)
 
 

@@ -128,6 +128,9 @@ class SandboxTests(unittest.TestCase):
         command = popen.call_args.args[0]
         self.assertEqual(tuple(command[-len(FIXED_TEST_COMMAND):]), FIXED_TEST_COMMAND)
         self.assertNotIn("--network=host", command)
+        self.assertIn("--network=none", command)
+        self.assertIn("--read-only", command)
+        self.assertIn("--pull=never", command)
         remove.assert_called_once()
 
     def test_container_run_terminates_when_output_exceeds_limit(self):

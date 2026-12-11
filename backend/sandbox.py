@@ -212,7 +212,7 @@ def _valid_git_path(raw_path: bytes) -> str:
 
 
 def _tree_entries(repository: Path, revision: str, limits: SandboxLimits) -> list[tuple[str, str, str, int]]:
-    raw = git(repository, "ls-tree", "-r", "-l", "-z", revision).stdout
+    raw = git(repository, "--no-replace-objects", "ls-tree", "-r", "-l", "-z", revision).stdout
     if len(raw) > 16 * 1024 * 1024:
         raise SandboxError("snapshot file list exceeds the size limit")
     entries = []
@@ -324,7 +324,7 @@ def prepare_test_request(repository: Path, path: str, old_text: str, new_text: s
 def _run_wsl_python(distribution: str, script: str, input_bytes: bytes,
                     timeout: float = 30.0) -> dict:
     try:
-        result = subprocess.run(["wsl.exe", "-d", distribution, "--", "python3", "-c", script],
+        result = subprocess.run(["wsl.exe", "-d", distribution, "--", "python3", "-I", "-c", script],
                                 input=input_bytes, capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SandboxError("could not communicate with the WSL sandbox") from error
@@ -378,7 +378,7 @@ def _requirements_hash() -> str:
     for name in REQUIREMENT_FILES:
         digest.update(name.encode("ascii"))
         digest.update(b"\0")
-        digest.update(Path(name).read_bytes())
+        digest.update((PROJECT_ROOT / name).read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -469,6 +469,7 @@ def _run_container(snapshot: str, image_id: str, limits: SandboxLimits,
         reader.start()
     started = time.monotonic()
     reason = None
+    callback_error = None
     try:
         while process.poll() is None:
             if capture.exceeded.is_set():
@@ -483,6 +484,9 @@ def _run_container(snapshot: str, image_id: str, limits: SandboxLimits,
             time.sleep(0.05)
     except KeyboardInterrupt:
         reason = "cancelled"
+    except Exception as error:
+        reason = "cancelled"
+        callback_error = error
 
     cleanup_error = None
     if reason:
@@ -504,6 +508,8 @@ def _run_container(snapshot: str, image_id: str, limits: SandboxLimits,
         raise cleanup_error
     if any(reader.is_alive() for reader in readers):
         raise SandboxError("container output streams did not close")
+    if callback_error is not None:
+        raise SandboxError("could not monitor the isolated test container") from callback_error
     if capture.exceeded.is_set() and reason is None:
         reason = "output_limit"
     result = {"exit_code": process.returncode, "stdout": bytes(capture.stdout),
@@ -527,7 +533,14 @@ def run_isolated_tests(request: TestRequest, *, approved: bool,
     try:
         snapshot = _create_wsl_snapshot(archive, request.path, edited_hash, limits, run_id)
         result, stop_reason = _run_container(snapshot, image_id, limits, cancel)
-        status = stop_reason or ("passed" if result["exit_code"] == 0 else "failed")
+        if stop_reason:
+            status = stop_reason
+        elif result["exit_code"] == 0:
+            status = "passed"
+        elif result["exit_code"] in (125, 126, 127):
+            status = "execution_error"
+        else:
+            status = "failed"
         return {"status": status, "base_revision": request.base_revision, "path": request.path,
                 "command": list(FIXED_TEST_COMMAND), "exit_code": result["exit_code"],
                 "elapsed_seconds": result["elapsed_seconds"],
