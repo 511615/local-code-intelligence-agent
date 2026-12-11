@@ -4,6 +4,7 @@ const byId = (id) => document.getElementById(id);
 const session = document.querySelector('meta[name="local-session"]').content;
 let ready = false;
 let testApproval = null;
+let writebackApproval = null;
 let testing = false;
 let running = null;
 let historyEnabled = false;
@@ -27,6 +28,8 @@ function controls(busy) {
   busy ||= testing;
   byId("test-preview").disabled = busy;
   byId("test-approve").disabled = busy || !testApproval;
+  byId("test-writeback").disabled = busy || !writebackApproval;
+  byId("test-writeback").hidden = !writebackApproval;
   for (const id of ["test-path", "test-old", "test-new"]) byId(id).disabled = busy;
   byId("index").disabled = busy;
   byId("submit").disabled = busy || !ready;
@@ -269,6 +272,8 @@ byId("ask").addEventListener("submit", async (event) => {
 byId("cancel").addEventListener("click", () => running?.abort());
 function clearTestPreview() {
   testApproval = null;
+  writebackApproval = null;
+  byId("test-writeback").hidden = true;
   byId("test-review").hidden = true;
   byId("test-approve").disabled = true;
   byId("test-output").hidden = true;
@@ -334,11 +339,34 @@ byId("test-approve").addEventListener("click", async () => {
     if (result.exit_code != null) details.push(`退出码 ${result.exit_code}`);
     if (result.elapsed_seconds != null) details.push(`${result.elapsed_seconds} 秒`);
     if (result.message) details.push(result.message);
+    if (result.can_writeback) {
+      writebackApproval = approval;
+      details.push("可在 5 分钟内确认写回");
+    }
     byId("test-status").textContent = details.join(" · ");
     const output = [result.stdout && `标准输出\n${result.stdout}`,
       result.stderr && `标准错误\n${result.stderr}`].filter(Boolean).join("\n\n");
     byId("test-output").textContent = output;
     byId("test-output").hidden = !output;
+  } catch (error) {
+    byId("test-status").textContent = error.message;
+  } finally {
+    testing = false;
+    await refresh().catch(() => controls(false));
+  }
+});
+
+byId("test-writeback").addEventListener("click", async () => {
+  if (!writebackApproval || testing || running) return;
+  if (!window.confirm("将已测试的修改写入实际工作区文件？")) return;
+  const approval = writebackApproval;
+  writebackApproval = null;
+  testing = true;
+  controls(true);
+  byId("test-status").textContent = "正在检查并写回工作区…";
+  try {
+    const result = await sendTestRequest("/api/test-writeback", {approval});
+    byId("test-status").textContent = `已写入 ${result.path}，请检查 Git 差异后自行提交。`;
   } catch (error) {
     byId("test-status").textContent = error.message;
   } finally {

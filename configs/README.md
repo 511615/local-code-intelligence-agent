@@ -5,3 +5,5 @@
 `[features].call_evidence = true` 在 CLI 和网页问答中启用一跳调用关系证据，默认关闭。问题需要含有唯一匹配的限定符号，例如 `test_utils.test_from_iso_date`。没有唯一匹配或快照没有调用关系索引时，直接使用基础检索。评测脚本单独固定混合检索和 4K 预算。参见 [Phase 4.2](../docs/phase-4.md#42-留出评测)。
 
 `[features].allow_test_execution = true` 启用本机网页中的隔离测试，默认关闭。启用前需构建 Phase 5.1 测试镜像，配置变更随网页服务重启生效。 [Phase 5.2](../docs/phase-5.2.md)
+
+`[features].allow_edit = true` 在已启用网页隔离测试时开放写回，默认关闭。写回需要单独确认。 [Phase 5.3](../docs/phase-5.3.md)

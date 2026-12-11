@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .answer import InferenceError, ask, inference_config, summarize_history
-from .editing import MAX_SOURCE_BYTES
+from .editing import MAX_SOURCE_BYTES, WritebackConflict, writeback_edit
 from .history import History
 from .read_budget import read_connection
 from .sandbox import (FIXED_TEST_COMMAND, SandboxError, SandboxLimits,
@@ -84,6 +84,7 @@ def create_app(repository, database, config, *, history_db=None):
     task_lock = asyncio.Lock()
     citations = OrderedDict()
     tests_enabled = config.get("features", {}).get("allow_test_execution") is True
+    writeback_enabled = tests_enabled and config["features"].get("allow_edit") is True
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     app.mount("/assets", StaticFiles(directory=PAGE), name="assets")
 
@@ -150,14 +151,16 @@ def create_app(repository, database, config, *, history_db=None):
     if tests_enabled:
         test_limits = SandboxLimits()
         pending = None
+        tested = None
 
         @app.post("/api/test-preview")
         async def test_preview(body: TestEdit):
-            nonlocal pending
+            nonlocal pending, tested
             if task_lock.locked():
                 raise HTTPException(409, "已有任务正在运行")
             async with task_lock:
                 pending = None
+                tested = None
                 try:
                     candidate = await to_thread.run_sync(prepare_test_request, repository, body.path,
                                                          body.old_text, body.new_text)
@@ -171,7 +174,7 @@ def create_app(repository, database, config, *, history_db=None):
 
         @app.post("/api/test-run")
         async def test_run(body: TestApproval):
-            nonlocal pending
+            nonlocal pending, tested
             if task_lock.locked():
                 raise HTTPException(409, "已有任务正在运行，请稍后重试")
             async with task_lock:
@@ -186,9 +189,36 @@ def create_app(repository, database, config, *, history_db=None):
                     return run_isolated_tests(candidate, approved=True, limits=test_limits)
 
                 try:
-                    return await to_thread.run_sync(execute)
+                    result = await to_thread.run_sync(execute)
                 except (SandboxError, OSError, ValueError, subprocess.SubprocessError) as error:
                     return {"status": "execution_error", "message": str(error)}
+                if writeback_enabled and result["status"] == "passed" and result["exit_code"] == 0:
+                    tested = body.approval, monotonic() + 300, candidate
+                    return {**result, "can_writeback": True}
+                return result
+
+        if writeback_enabled:
+            @app.post("/api/test-writeback")
+            async def test_writeback(body: TestApproval):
+                nonlocal tested
+                if task_lock.locked():
+                    raise HTTPException(409, "已有任务正在运行，请稍后重试")
+                async with task_lock:
+                    if tested is not None and monotonic() >= tested[1]:
+                        tested = None
+                    if tested is None or not secrets.compare_digest(body.approval.encode(), tested[0].encode()):
+                        raise HTTPException(409, "写回授权已失效，请重新预览并测试")
+                    _, _, candidate = tested
+                    tested = None
+                    try:
+                        return await to_thread.run_sync(
+                            writeback_edit, repository, candidate.base_revision, candidate.path,
+                            candidate.old_text, candidate.new_text, candidate.edited_bytes,
+                        )
+                    except WritebackConflict as error:
+                        raise HTTPException(409, str(error)) from error
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        raise HTTPException(500, "写回失败，请检查文件权限与工作区状态") from error
 
     @app.post("/api/index")
     async def index():

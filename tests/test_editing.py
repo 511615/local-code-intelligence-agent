@@ -4,8 +4,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from backend.editing import preview_edit
+from backend.editing import WritebackConflict, prepare_edit, preview_edit, writeback_edit
 from backend.snapshot import git
 
 
@@ -52,3 +53,52 @@ class EditPreviewTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(result.stdout)['status'], 'preview')
         self.assertEqual(git(self.repo, 'status', '--porcelain').stdout, b'')
+
+
+    def test_writeback_checks_conflicts_and_cleans_up_replacement_failure(self):
+        old, new = 'VALUE = 1', 'VALUE = 2'
+        _, edited = prepare_edit(self.repo, self.source.name, old, new)
+        original = self.source.read_bytes()
+
+        def apply():
+            return writeback_edit(self.repo, self.revision, self.source.name, old, new, edited)
+
+        other = self.repo / 'untracked.txt'
+        other.touch()
+        with self.assertRaises(WritebackConflict):
+            apply()
+        other.unlink()
+        git(self.repo, 'update-index', '--assume-unchanged', self.source.name)
+        self.source.write_bytes(b'VALUE = 9\n')
+        with self.assertRaises(WritebackConflict):
+            apply()
+        self.assertEqual(self.source.read_bytes(), b'VALUE = 9\n')
+        self.source.write_bytes(original)
+        git(self.repo, 'update-index', '--no-assume-unchanged', self.source.name)
+        with patch('backend.editing.os.replace', side_effect=PermissionError), self.assertRaises(PermissionError):
+            apply()
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(list(self.repo.glob('.lcia-*.tmp')), [])
+        self.assertEqual(apply()['status'], 'written')
+        self.assertEqual(self.source.read_bytes(), edited)
+        self.assertEqual(git(self.repo, 'diff', '--cached', '--name-only').stdout, b'')
+        self.assertEqual(git(self.repo, 'rev-parse', 'HEAD').stdout.decode().strip(), self.revision)
+
+    def test_writeback_rejects_changed_head_and_link(self):
+        old, new = 'VALUE = 1', 'VALUE = 2'
+        _, edited = prepare_edit(self.repo, self.source.name, old, new)
+        arguments = self.repo, self.revision, self.source.name, old, new, edited
+        git(self.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '--quiet', '--allow-empty', '-m', 'advance HEAD')
+        with self.assertRaises(WritebackConflict):
+            writeback_edit(*arguments)
+        from backend.editing import _checked_target
+        other = self.repo / 'outside-target.txt'
+        other.write_bytes(self.source.read_bytes())
+        self.source.unlink()
+        try:
+            self.source.symlink_to(other)
+        except OSError as error:
+            self.skipTest(f'Symlink creation unavailable: {error}')
+        with self.assertRaises(WritebackConflict):
+            _checked_target(self.repo, self.source.name)

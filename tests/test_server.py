@@ -125,6 +125,47 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), b"VALUE = 3\n")
 
 
+    def test_writeback_requires_passed_test_and_consumes_approval(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "--quiet")
+            source = repo / "demo.py"
+            source.write_bytes(b"VALUE = 1\n")
+            git(repo, "add", "demo.py")
+            git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "fixture")
+            config = tomllib.loads(Path("configs/mvp.example.toml").read_text(encoding="utf-8"))
+            config["features"]["allow_test_execution"] = True
+            origin = "http://127.0.0.1:8000"
+            def headers(client):
+                token = re.search(r'name="local-session" content="([^"]+)"', client.get("/").text)[1]
+                return {"Origin": origin, "X-Local-Session": token}
+
+            with TestClient(create_app(repo, root / "index.sqlite", config), base_url=origin) as client:
+                self.assertEqual(client.post("/api/test-writeback", headers=headers(client),
+                                             json={"approval": "unused"}).status_code, 404)
+            config["features"]["allow_edit"] = True
+            with TestClient(create_app(repo, root / "index.sqlite", config), base_url=origin) as client, \
+                    patch("backend.server.run_isolated_tests", side_effect=[
+                        {"status": "failed", "exit_code": 1}, {"status": "passed", "exit_code": 0},
+                    ]):
+                auth = headers(client)
+                edit = {"path": "demo.py", "old_text": "VALUE = 1", "new_text": "VALUE = 2"}
+                for passed in (False, True):
+                    plan = client.post("/api/test-preview", headers=auth, json=edit).json()
+                    approval = {"approval": plan["approval"]}
+                    self.assertEqual(client.post("/api/test-writeback", headers=auth, json=approval).status_code, 409)
+                    test = client.post("/api/test-run", headers=auth, json=approval).json()
+                    self.assertEqual(test.get("can_writeback", False), passed)
+                    self.assertEqual(source.read_bytes(), b"VALUE = 1\n")
+                    response = client.post("/api/test-writeback", headers=auth, json=approval)
+                    self.assertEqual(response.status_code, 200 if passed else 409)
+                self.assertEqual(source.read_bytes(), b"VALUE = 2\n")
+                self.assertEqual(client.post("/api/test-writeback", headers=auth, json=approval).status_code, 409)
+
+
 class HistoryTests(unittest.TestCase):
     origin = "http://127.0.0.1:8000"
 
