@@ -169,3 +169,15 @@
 - 已确认 WSL 发行版 `Ubuntu-24.04`、rootless Podman 4.9.3、cgroup v2 与本机 Phase 5.0 镜像 ID。当前最小镜像只有 Python 3.12.3，没有 Git、pip、NumPy、FastAPI 或 HTTPX，不能直接运行本项目测试。
 - WSL 配置关闭 Windows 磁盘自动挂载和互操作。Phase 5.1 采用从 Git 固定提交读取文件对象、受限打包并经 WSL 标准输入传输到 WSL 私有临时目录的方式，不要求开放 Windows 目录。
 - 新增规格固定单文件候选、交互确认、`unittest discover` 唯一命令、离线测试镜像、输出上限、执行时限与容器资源上限。规格已写入 [Phase 5.1](docs/phase-5.1.md)，开始实现。
+
+
+## 2026-12-11 Phase 5.1 本机验收
+
+- 新增 `test-run` 命令。先输出提交基线、单文件差异、固定命令和限制，只有交互终端输入 `y` 才开始执行。非交互模式会拒绝运行。
+- 按固定 Git 提交读取普通文件对象，检查路径、文件数和体积后经 stdin 传入 WSL。未提交的工作树不会进入容器。WSL 按本机关闭 Windows 磁盘映射的设置，将内容放入 WSL 用户缓存并以只读方式挂载。
+- 新建约 470 MiB 的本地测试镜像，包含 Git、Python 3.12 及项目测试依赖。镜像 ID 为 `sha256:e6d529a1e3c3a8f36679f58045b16aa4cac6bbfa8602d57824bd1d8f17a1ec4f`。镜像标签核验依赖锁和基础镜像，运行时使用 `--pull=never`、关闭网络与代理。
+- 容器执行固定的 Python unittest 命令，使用非 root 用户、只读根目录和工作区，限制内存/交换 1 GiB、CPU 1 核、PID 64、临时盘 256 MiB、共享内存 16 MiB、总输出 256 KiB 和 300 秒时限。超时、取消及输出超限会强制删除容器；运行副本由 `finally` 清理。
+- 临时仓库实测通过、失败、超时和输出超限。最终代码提交 `ba3e269` 在容器内通过 77 项 unittest，从启动容器到完成耗时 10.6 秒。Windows Python 3.11 全量 77/77、`pip check`、`node --check backend/ui/app.js` 和 `git diff --check` 均通过。
+- 容器里旧 Git 版本不支持较新 `--no-lazy-fetch` 参数，修正现有 `edit-preview` 共用读取路径，移除该不兼容参数。`unittest discover` 在 Python 3.12 中要求测试目录可导入，执行器只在缺少时给临时副本添加空 `tests/__init__.py`。
+- 收尾修正固定提交的文件读取、容器启动错误识别、监控异常时的清理和依赖锁路径。GitHub 初次连接被重置，重试后已核对远程主分支。
+- 下一步进入 Phase 5.2，接入网页审批和结果展示，再单独评审安全回写。

@@ -49,3 +49,12 @@ python3 -I -B -m unittest discover -s tests -t . -v
 4. 超时、取消和 stdout/stderr 超限会终止容器；正常、异常及清理失败路径均检查容器和临时目录状态。
 5. 在本机容器实际运行项目完整 unittest，随后在 Windows Python 3.11 下运行全套 unittest、`pip check`、前端语法检查和 `git diff --check`。
 6. Git 变更只包含本阶段实现、测试与文档，验收后提交并推送到 `origin/main`。远端无法连接时保留本地提交并记录原因。
+
+
+## 本机验收结果
+
+- Windows 10 Home、Python 3.11.3、WSL 2 Ubuntu 24.04.5、rootless Podman 4.9.3。
+- 本地测试镜像基于已验证 Phase 5.0 镜像构建。镜像 ID 为 `sha256:e6d529a1e3c3a8f36679f58045b16aa4cac6bbfa8602d57824bd1d8f17a1ec4f`，约 470 MiB。镜像内依赖检查通过，运行时没有网络。
+- 固定测试命令在临时 Git 仓库中真实跑通。真实失败夹具返回退出码 1，超时夹具被终止，输出超过 100 字节时执行器立即停容器并仅保留 100 字节。测试后没有残留运行目录或容器。
+- 最终代码提交 `ba3e269` 的完整 77 项 unittest 在隔离容器全部通过，从启动容器到完成耗时 10.6 秒。Windows Python 3.11 也通过 77 项测试，`pip check`、JavaScript 语法及 `git diff --check` 均通过。
+- 测试针对提交快照执行并将指定单文件修改应用到临时副本。为适配本机较旧的 Python 3.12 unittest 规则，若固定提交没有 `tests/__init__.py`，只在临时副本加入空包标记。测试不会覆盖本机未提交改动。
