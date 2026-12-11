@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from backend.embedding import BgeEncoder
-from backend.retrieval import Retrieval, Settings, STRATEGIES
+from backend.retrieval import Retrieval, Settings, STRATEGIES, terms
 from backend.snapshot import build_snapshot, digest, git
 
 
@@ -23,7 +23,46 @@ REPOSITORIES = {
 }
 
 
-def evaluate_repository(record, root, encoder, settings):
+RERANK_CANDIDATES = 50
+
+
+def rerank_candidates(retrieval, query, encoder, settings):
+    """Compare two lexical signals on the same bounded semantic candidate set."""
+    start = perf_counter()
+    candidates = retrieval.search(query, replace(settings, strategy="vector", top_k=RERANK_CANDIDATES), encoder)
+    vector_ms = (perf_counter() - start) * 1000
+    start = perf_counter()
+    lexical_ranks = {retrieval.rows[index]["id"]: rank for rank, (index, _) in
+                     enumerate(retrieval.rank_bm25(query), start=1)}
+    def keyword_score(item):
+        rank, row = item
+        lexical_rank = lexical_ranks.get(row["id"])
+        score = 1 / (10 + rank)
+        if lexical_rank is not None:
+            score += 0.5 / (10 + lexical_rank)
+        return score
+
+    keyword = sorted(enumerate(candidates, start=1), key=keyword_score, reverse=True)
+    keyword_ms = vector_ms + (perf_counter() - start) * 1000
+    start = perf_counter()
+    query_terms = set(terms(query))
+
+    def symbol_score(item):
+        rank, row = item
+        symbol = (row["name"] or "").rsplit(".", 1)[-1]
+        symbol_terms = set(terms(symbol))
+        overlap = len(symbol_terms & query_terms) / max(1, len(symbol_terms))
+        return 1 / (10 + rank) + 0.05 * overlap
+
+    symbol = sorted(enumerate(candidates, start=1), key=symbol_score, reverse=True)
+    symbol_ms = vector_ms + (perf_counter() - start) * 1000
+    return {
+        "vector_keyword_rerank": ([row for _, row in keyword[:settings.top_k]], keyword_ms),
+        "vector_symbol_rerank": ([row for _, row in symbol[:settings.top_k]], symbol_ms),
+    }
+
+
+def evaluate_repository(record, root, encoder, settings, rerank=False):
     repository = root / "worktree"
     repository.mkdir()
     git(repository, "init", "--quiet")
@@ -64,6 +103,10 @@ def evaluate_repository(record, root, encoder, settings):
                 ranks = [i for i, hit in enumerate(hits, start=1) if hit["id"] in relevant]
                 runs[strategy] = {"first_rank": min(ranks, default=None), "latency_ms": elapsed,
                                   "hits": hits}
+            if rerank:
+                for strategy, (hits, elapsed) in rerank_candidates(retrieval, query, encoder, settings).items():
+                    rank = next((i for i, hit in enumerate(hits, start=1) if hit["id"] in relevant), None)
+                    runs[strategy] = {"first_rank": rank, "latency_ms": elapsed, "hits": hits}
             questions.append({"number": number, "query": query, "path": needle["path"],
                               "name": needle["name"], "start_line": first, "end_line": last,
                               "relevant_ids": sorted(relevant), "runs": runs})
@@ -76,7 +119,7 @@ def evaluate_repository(record, root, encoder, settings):
 def summarize(repositories):
     questions = [q for repo in repositories for q in repo["questions"]]
     metrics = {}
-    for strategy in STRATEGIES:
+    for strategy in questions[0]["runs"]:
         runs = [q["runs"][strategy] for q in questions]
         ranks = [run["first_rank"] for run in runs]
         metrics[strategy] = {
@@ -95,6 +138,7 @@ def main():
     parser.add_argument("dataset", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--model-dir", type=Path, default=Path("data/bge"))
+    parser.add_argument("--rerank", action="store_true", help="Compare two rerankers over 50 vector candidates")
     args = parser.parse_args()
 
     with args.dataset.open("rb") as stream:
@@ -111,13 +155,16 @@ def main():
         if record["commit_sha"] != commit or len(record["needles"]) != 10:
             raise ValueError(f"Unexpected RepoQA subset for {repo}")
         with TemporaryDirectory(prefix="repoqa-") as directory:
-            results.append(evaluate_repository(record, Path(directory), encoder, settings))
+            results.append(evaluate_repository(record, Path(directory), encoder, settings, rerank=args.rerank))
     metrics = summarize(results)
+    settings_record = vars(settings).copy()
+    if args.rerank:
+        settings_record["rerank_candidates"] = RERANK_CANDIDATES
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Preserve an earlier run if the requested output path already exists.
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump({"dataset_sha256": DATA_SHA256, "encoder": encoder.identity,
-                   "settings": vars(settings), "machine": platform.platform(),
+                   "settings": settings_record, "machine": platform.platform(),
                    "python": platform.python_version(), "repositories": results,
                    "metrics": metrics}, stream, ensure_ascii=False, indent=2)
     print(json.dumps(metrics, indent=2))
