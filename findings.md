@@ -59,6 +59,14 @@ Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型
 - `Retrieval` 的 BM25 会按快照临时构建内存 FTS5，排序和语料构建都应纳入整理阶段的软截止。`ask` 当前自行检索并将 HTTP 错误统一包装，任务生成阶段需要从明确的候选证据入口调用，并识别可以重试的底层失败。
 - `data/` 已在 Git 忽略清单。独立任务库可以沿用现有数据目录约定，索引库继续通过只读连接查询。
 
-## 2026-12-11 Phase 5.0 隔离验证
+## 2026-12-11 Phase 5.0 隔离验证进度
 
-- 本机试装 WSL Ubuntu 24.04 未完成，Docker 和 Podman 均未发现。临时 Git 副本只在自建夹具上验证了改动与清理，不能作为宿主机隔离的证明。详见 [Phase 5.0](docs/phase-5.0.md#本机验证)。
+- 初次盘点时 WSL Ubuntu 尚未注册，临时副本结果不能证明容器隔离。后续安装并完成 rootless Podman 实测，结果见下节和 [Phase 5.0](docs/phase-5.0.md)。
+
+## 2026-12-11 Phase 5.0 Linux 容器实测
+
+- Windows 10 Home 22H2 的 WSL 2 Ubuntu 24.04.5 已运行。Podman 4.9.3 以 `lcia-sandbox` 非管理员账户 rootless 工作，存储为 overlay，cgroup v2 可用。
+- Ubuntu 软件源制作的 Python 3.12.3 最小运行镜像 `localhost/lcia-phase5:noble` 已导入本地 Podman。OCI image ID 为 `sha256:156726bbc8b95461603d2af7d5abb3613b1a574f2bc2aebebb8c4e0a00c90a9b`。仅作本机隔离验证，不是已打包的产品运行时。
+- 实测关闭网络与代理继承、容器文件只读、一次性副本只读挂载、宿主合成凭据和路径不可见、CPU 0.5 核、内存 128 MiB 且禁用交换、PID 32、`/tmp` 和 `/dev/shm` 各 16 MiB。资源超限分别触发 CPU 节流、cgroup OOM、进程创建失败及 tmpfs 写入失败。
+- 12 秒容器超时及显式强制取消均已清理主进程与子进程。`--log-driver=none` 不在容器主机端保存日志，但前台 stdout 仍到调用方。将由后续运行入口实施 stdout/stderr 字节限制。`max-size` 参数未作为硬界限使用。
+- 真实仓库测试命令、项目测试依赖的 Linux 安装、产品 API/CLI 调用适配器和网页审批尚未验收。详细结果及容器参数见 [Phase 5.0](docs/phase-5.0.md)。

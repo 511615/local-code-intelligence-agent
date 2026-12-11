@@ -150,4 +150,15 @@
 - WSL 2 已启用但项目专用发行版未装成。复核后将首个交付限定为从本地 Git 提交生成差异，测试执行留待隔离验证。
 - `edit-preview` 返回基线提交、文件和差异。专项 5 项覆盖本地改动保留、原文本重复或缺失、非法路径、末尾换行和 CLI JSON。固定副本脚本通过成功、失败、超时及显式终止四种情况。
 - 全量 unittest 66/66，`pip check` 与 `git diff --check` 均通过。
-- 下一工作包验证容器隔离、资源上限和回收条件，随后接入真实仓库测试。详见 [Phase 5.0](docs/phase-5.0.md)。
+- 下一步先验证容器隔离和资源上限，结果记录在下节。真实仓库测试随后单独接入。详见 [Phase 5.0](docs/phase-5.0.md)。
+
+## 2026-12-11 Phase 5.0 容器隔离验收
+
+- 在 WSL 2 Ubuntu 24.04.5 安装 Podman 4.9.3，以非管理员 `lcia-sandbox` 用户 rootless 运行。使用 Ubuntu 软件源构建 Python 3.12.3 最小镜像，未依赖 Docker Hub。OCI image ID 为 `sha256:156726bbc8b95461603d2af7d5abb3613b1a574f2bc2aebebb8c4e0a00c90a9b`，只存本机 Podman。
+- 真实容器探针确认 UID 65532、网络断开、代理变量关闭、宿主合成密钥和宿主路径不可见、根文件系统只读、只读副本挂载、临时目录各 16 MiB、内存 128 MiB/交换 0、CPU 0.5 核、PID 32。CPU 节流计数增加 14 次；内存超限时 cgroup OOM 结束子进程；第 32 个任务后进程创建返回资源不足；20 MiB 写入 16 MiB tmpfs 停止并失败。
+- 12 秒运行超时后容器及其 Python 子进程均已退出。强制取消另一个容器后，主进程和子进程在 1 秒内退出。`--log-driver=none` 不留容器日志文件，附加模式 stdout 可读。产品调用入口还需限制被宿主读取的 stdout/stderr 字节数。
+- 超时、取消、CPU/内存/PID/空间和文件/网络边界均通过真实 Podman 容器实测。系统目录、shell 环境无凭据污染检查通过。`max-size` 不作为日志硬上限依赖。
+- 未在容器内运行本项目或用户仓库的测试。镜像没有项目的 Linux 依赖，API/CLI 测试执行入口仍未开发。完整记录见 [Phase 5.0](docs/phase-5.0.md)。
+- 清理临时 rootfs、镜像打包归档、夹具目录和探针容器，保留本机已导入的最小测试镜像供下一阶段复用。
+- `.venv311/Scripts/python.exe -m unittest discover -s tests -v` 通过 66/66。`pip check`、`node --check backend/ui/app.js` 和 `git diff --check` 通过。临时资源限制和非零退出码夹具分别按预期终止。
+- 下一包为 Phase 5.1 固定命令的隔离测试执行。

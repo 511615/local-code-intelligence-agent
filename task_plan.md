@@ -6,11 +6,11 @@
 
 ## Next Step
 
-验证受限的 Linux 容器执行环境，满足隔离条件后再接入真实仓库测试。
+基于已验证的 rootless Podman 环境，定义并实现 Phase 5.1 的固定命令测试执行入口。
 
 ## Current Phase
 
-Phase 0 至 Phase 4.7 已完成。Phase 5 已交付命令行差异预览和本机环境核查，隔离执行待验证。实际验证与交付记录见 [progress.md](progress.md)。
+Phase 0 至 Phase 4.7 已完成。Phase 5.0 的差异预览和 Linux 容器隔离实测已完成。真实仓库测试执行尚未接入。实际验证与交付记录见 [progress.md](progress.md)。
 
 ## Phases
 
@@ -62,8 +62,8 @@ Phase 0 至 Phase 4.7 已完成。Phase 5 已交付命令行差异预览和本�
 
 ### Phase 5: 有限修改、隔离测试与产品化
 - **Status:** in_progress
-- Phase 5.0 已交付基于 Git 提交的命令行差异预览。临时副本测试仅通过自建夹具验证。规格与验收见 [Phase 5.0](docs/phase-5.0.md)。
-- 下一包先验证容器隔离与资源上限。真实仓库测试、网页审批和安全回写依序验收。
+- Phase 5.0 已交付基于 Git 提交的命令行差异预览，并完成 WSL 2 + rootless Podman 的隔离与资源限制实测。详见 [Phase 5.0](docs/phase-5.0.md)。
+- 下一包为 Phase 5.1 固定命令的隔离测试执行。之后再接入网页审批和安全回写。
 - 独立核算 SWE-bench 和完整多页面 UI 的范围。以安装复现、演示和运行报告收尾。
 
 ## Decisions Made
