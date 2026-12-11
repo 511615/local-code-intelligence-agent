@@ -9,7 +9,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from backend.call_graph import CallGraph, question_neighbors, read_calls
+from backend.call_graph import CallGraph, question_neighbors, read_calls, trace_calls
 import backend.snapshot as snapshot_module
 from backend.snapshot import Limits, SCHEMA, build_snapshot, digest, git, read_evidence
 
@@ -65,6 +65,70 @@ class CallGraphTests(unittest.TestCase):
                 identity = row[field]
                 evidence = read_evidence(self.database, identity["evidence_id"])
                 self.assertEqual((evidence["version"], evidence["path"]), (version, identity["path"]))
+
+    def test_bounded_trace_handles_cycles_shared_targets_and_evidence(self):
+        self.write("graph.py", '''
+            def shared(): pass
+            def left(): shared()
+            def right(): shared()
+            def root(): left(); right(); root()
+        ''')
+        version = build_snapshot(self.root, self.database)["version"]
+        result = trace_calls(self.database, "graph.py", "root", depth=3)
+        self.assertTrue(result["available"])
+        self.assertFalse(result["truncated"])
+        self.assertEqual([item["depth"] for item in result["calls"]], [1, 1, 1, 2, 2])
+        self.assertEqual([item["callee"]["name"] for item in result["calls"]],
+                         ["left", "right", "root", "shared", "shared"])
+        self.assertTrue(result["calls"][2]["cycle"])
+        self.assertFalse(result["calls"][3]["cycle"])
+        self.assertEqual([item["parent_index"] for item in result["calls"]], [None, None, None, 0, 1])
+        for item in result["calls"]:
+            for field in ("caller", "callee", "site"):
+                identity = item[field]
+                evidence = read_evidence(self.database, identity["evidence_id"])
+                self.assertEqual((evidence["version"], evidence["path"]),
+                                 (version, identity["path"]))
+        for item in result["calls"][3:]:
+            parent = result["calls"][item["parent_index"]]
+            self.assertEqual(item["caller"]["name"], parent["callee"]["name"])
+
+        limited = self.cli("trace", self.database, "--path", "graph.py", "--symbol", "root",
+                           "--depth", "3", "--limit", "3")
+        self.assertTrue(limited["truncated"])
+        self.assertEqual(len(limited["calls"]), 3)
+        self.assertEqual(trace_calls(self.database, "graph.py", "root", depth=0)["calls"], [])
+
+    def test_trace_pins_version_and_skips_unresolved_calls(self):
+        self.write("entry.py", "from helper import step\ndef run(fn): fn(); step()\n")
+        self.write("helper.py", "from leaf import target\ndef step(): target()\n")
+        self.write("leaf.py", "def target(): pass\n")
+        version = build_snapshot(self.root, self.database)["version"]
+        expected = self.cli("trace", self.database, "--path", "entry.py", "--symbol", "run")
+        self.assertEqual(expected["version"], version)
+        self.assertEqual([row["callee"]["path"] for row in expected["calls"]],
+                         ["helper.py", "leaf.py"])
+        self.assertEqual([row["parent_index"] for row in expected["calls"]], [None, 0])
+        self.assertFalse(trace_calls(self.database, "entry.py", "run", limit=2)["truncated"])
+        self.assertEqual(self.calls("entry.py", "run")["calls"][0]["status"], "unresolved")
+        self.write("entry.py", "def run(): pass\ndef run(): pass\n")
+        build_snapshot(self.root, self.database)
+        with self.assertRaisesRegex(ValueError, "Multiple definitions"):
+            trace_calls(self.database, "entry.py", "run")
+        self.assertEqual(trace_calls(self.database, "entry.py", "run", definition_line=2)["calls"], [])
+        self.assertEqual(trace_calls(self.database, "entry.py", "run", version=version), expected)
+
+    def test_trace_detects_two_node_cycle_and_respects_depth_boundary(self):
+        self.write("cycle.py", "def first(): second()\ndef second(): first()\n")
+        build_snapshot(self.root, self.database)
+        result = trace_calls(self.database, "cycle.py", "first", depth=8)
+        self.assertEqual([item["callee"]["name"] for item in result["calls"]],
+                         ["second", "first"])
+        self.assertEqual([item["cycle"] for item in result["calls"]], [False, True])
+        self.assertEqual([item["depth"] for item in result["calls"]], [1, 2])
+        boundary = trace_calls(self.database, "cycle.py", "first", depth=1, limit=1)
+        self.assertEqual(len(boundary["calls"]), 1)
+        self.assertFalse(boundary["truncated"])
 
     def test_qualified_question_neighbors_are_ordered_unique_and_versioned(self):
         self.write("core.py", "def first(): pass\ndef second(): pass\n"
@@ -261,6 +325,7 @@ class CallGraphTests(unittest.TestCase):
             db.executescript(SCHEMA)
             old_publish(db, old)
         self.assertFalse(self.calls("one.py")["available"])
+        self.assertFalse(trace_calls(self.database, "one.py", "one")["available"])
         empty = build_snapshot(self.root, self.database)["version"]
         self.assertEqual(self.calls("one.py"), {"version": empty, "available": True,
                                                "truncated": False, "calls": []})
@@ -269,6 +334,7 @@ class CallGraphTests(unittest.TestCase):
             old_publish(db, "old-again")
         self.assertFalse(self.calls("one.py")["available"])
         self.assertFalse(self.calls("one.py", version=old)["available"])
+        self.assertFalse(trace_calls(self.database, "one.py", "one", version=old)["available"])
         self.assertEqual(read_evidence(self.database)[0]["version"], "old-again")
         self.assertEqual(build_snapshot(self.root, self.database)["version"], empty)
         self.assertNotEqual(build_snapshot(self.root, self.database, Limits(max_files=5))["version"], empty)

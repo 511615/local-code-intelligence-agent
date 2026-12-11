@@ -6,11 +6,11 @@
 
 ## Next Step
 
-为 Phase 4 的有界调用链定义输出上限、循环处理和证据引用验收，再按工作包评审。
+为 G07 定义多步只读分析的首个任务、失败恢复边界和验收样例。
 
 ## Current Phase
 
-Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.3 已完成，Phase 4 仍在推进。实际验证与交付记录见 [progress.md](progress.md)。
+Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.4 已完成，Phase 4 仍在推进。实际验证与交付记录见 [progress.md](progress.md)。
 
 ## Phases
 
@@ -54,7 +54,7 @@ Phase 0 至 Phase 3 已完成，Phase 4.1 至 4.3 已完成，Phase 4 仍在推�
 - 复用符号与证据层，解析可唯一确定的同模块和显式导入调用，保留调用点和解析状态。仅在需求达到多步骤可恢复时接入 LangGraph。
 - 4.1 调用索引、4.2 调用关系辅助问答及 4.3 增量索引与向量复用均已完成本机验收。详见 [Phase 4](docs/phase-4.md) 和 [Phase 4.3](docs/phase-4.3.md#本机验收结果)。
 - 4.3 已实现并验证增量重建与向量复用。缓存规则、本机结果及复跑口径见 [Phase 4.3](docs/phase-4.3.md)。
-- 有界调用链、多步任务、历史状态及完整计量仍待按对应验收项交付。
+- 4.4 [有界调用链](docs/phase-4.md#44-有界调用链)已完成。多步任务、历史状态及完整计量仍待按对应验收项交付。
 
 ### Phase 5: 有限修改、隔离测试与产品化
 - **Status:** pending

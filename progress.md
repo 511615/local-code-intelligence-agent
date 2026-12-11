@@ -96,3 +96,15 @@
 - Python 3.11 全量 unittest 35/35 通过，`pip check` 通过。验收细节与复跑命令见 [Phase 4.3](docs/phase-4.3.md#本机验收结果)。
 - 已创建公开仓库并配置 `origin`。首次提交 `27bd5d4` 已推送到 `main`，GitHub 远端分支已核对一致。提交作者使用 GitHub noreply 地址，忽略模型、索引数据和实验产物，仅同步项目代码、测试、配置模板及文档。
 - 下一工作包为定义有界调用链的输出上限、循环处理和证据引用验收，更新已批准计划后进入实现。
+
+## Phase 4.4 有界调用链规格
+
+- 2026-12-11 续接后核对现有 `read_calls`、`calls` CLI、关系表和证据查询入口，确认可以在不改数据库结构的情况下复用同版本静态关系。
+- 采用只读单事务的向外 BFS。默认深度 2，允许 0–8；默认输出边上限 100，允许 1–500。只展开 `resolved` 边，沿当前路径检测循环，循环边保留并标记 `cycle`，共享下游按可达路径保留。
+- 本工作包允许修改 `backend/call_graph.py`、`backend/__main__.py`、`tests/test_call_graph.py`、`docs/phase-4.md`、`README.md`、`task_plan.md` 和 `progress.md`。不改现有表结构、默认问答策略或检索接口。
+
+## Phase 4.4 本机验收
+
+- `trace` 已支持向外多层追踪、分支关联、递归终止和同版本源码证据。输出上限精确标记，旧快照缺少调用索引时返回不可用。现有 `calls` 与 `trace` 共用只读快照查询。
+- 固定 Marshmallow 样本索引 37 个文件和 2,022 个片段，实际 CLI 查到 `tests/test_utils.py:228` 调用 `tests/base.py:65` 的定义。调用者、调用点和目标证据均成功回读。测试夹具验证两跳跨文件和历史快照稳定性。
+- `./.venv311/Scripts/python.exe -m unittest discover -s tests -v` 通过 38/38，`pip check` 与 `git diff --check` 通过。下一工作包为 G07 多步只读分析的验收契约。

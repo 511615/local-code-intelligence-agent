@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import tomllib
 
-from .call_graph import read_calls
+from .call_graph import read_calls, trace_calls
 from .retrieval import Retrieval, Settings, STRATEGIES
 from .snapshot import Limits, build_snapshot, read_evidence
 
@@ -38,6 +38,14 @@ def main():
     calls.add_argument("--direction", choices=("incoming", "outgoing"), default="outgoing")
     calls.add_argument("--version")
     calls.add_argument("--limit", type=int, default=100)
+    trace = commands.add_parser("trace", help="Trace bounded resolved call chains")
+    trace.add_argument("database", type=Path)
+    trace.add_argument("--path", required=True)
+    trace.add_argument("--symbol", required=True)
+    trace.add_argument("--definition-line", type=int)
+    trace.add_argument("--version")
+    trace.add_argument("--depth", type=int, default=2)
+    trace.add_argument("--limit", type=int, default=100)
     search = commands.add_parser("search", help="Rank evidence in a published snapshot")
     search.add_argument("database", type=Path)
     search.add_argument("query")
@@ -65,6 +73,10 @@ def main():
             result = read_calls(args.database, args.path, args.symbol, direction=args.direction,
                                 definition_line=args.definition_line, version=args.version,
                                 limit=args.limit)
+        elif args.command == "trace":
+            result = trace_calls(args.database, args.path, args.symbol,
+                                 definition_line=args.definition_line, version=args.version,
+                                 depth=args.depth, limit=args.limit)
         elif args.command == "search":
             result = search_snapshot(args)
         elif args.command == "ask":

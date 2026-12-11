@@ -1,8 +1,8 @@
 """Collect conservative Python call relationships without executing source."""
 
 import ast
-from collections import defaultdict
-from contextlib import closing
+from collections import defaultdict, deque
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 import sqlite3
@@ -715,22 +715,19 @@ def question_neighbors(database, version, qualified_names, limit):
         return candidates
 
 
-def read_calls(database, path, symbol=None, *, direction="outgoing", version=None,
-               definition_line=None, limit=100):
-    """Read one version of the graph using a single SQLite read transaction."""
+def validate_call_query(path, symbol, definition_line, limit):
     portable = PurePosixPath(path)
     if (not portable.parts or portable.is_absolute() or ".." in portable.parts
             or "\\" in path or ":" in path or portable.as_posix() != path):
         raise ValueError("Use a repository-relative POSIX path such as pkg/service.py")
-    if direction not in {"incoming", "outgoing"}:
-        raise ValueError("Direction must be incoming or outgoing")
-    if direction == "incoming" and not symbol:
-        raise ValueError("Incoming calls require --symbol")
     if definition_line is not None and (not symbol or definition_line < 1):
         raise ValueError("Use a positive --definition-line with --symbol")
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("Call limit must be between 1 and 500")
 
+
+@contextmanager
+def call_snapshot(database, version):
     uri = Path(database).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -742,40 +739,98 @@ def read_calls(database, path, symbol=None, *, direction="outgoing", version=Non
             version = active[0]
         if not db.execute("SELECT 1 FROM snapshots WHERE version = ?", (version,)).fetchone():
             raise ValueError("Unknown snapshot version")
-        result = {"version": version, "available": False, "truncated": False, "calls": []}
         tables = db.execute("""SELECT count(*) FROM sqlite_master WHERE type = 'table'
                               AND name IN ('call_builds', 'call_scopes', 'call_sites')""").fetchone()
-        if tables[0] != 3 or not db.execute("SELECT 1 FROM call_builds WHERE version = ?",
-                                             (version,)).fetchone():
+        available = tables[0] == 3 and db.execute(
+            "SELECT 1 FROM call_builds WHERE version = ?", (version,),
+        ).fetchone() is not None
+        yield db, version, available
+
+
+def call_scope(db, version, path, symbol, definition_line):
+    scopes = db.execute(
+        """SELECT scope FROM call_scopes WHERE version = ? AND path = ? AND name IS ?
+           AND (? IS NULL OR definition_line = ?) LIMIT 2""",
+        (version, path, symbol, definition_line, definition_line),
+    ).fetchall()
+    if len(scopes) > 1:
+        raise ValueError("Multiple definitions match. Select one using --definition-line.")
+    if not scopes and symbol is not None:
+        raise ValueError("Symbol not found in snapshot. Check --path, --symbol and --definition-line.")
+    return scopes[0][0] if scopes else None
+
+
+def adjacent_calls(db, version, scope, direction, limit, *, resolved_only=False):
+    column = "callee" if direction == "incoming" else "caller"
+    resolved = "AND calls.callee IS NOT NULL" if resolved_only else ""
+    return db.execute(f"""
+        SELECT calls.*, src.path, src.name, src.definition_line,
+               src.evidence_id AS caller_evidence,
+               dst.path AS target_path, dst.name AS target_name,
+               dst.definition_line AS target_line, dst.evidence_id AS target_evidence
+        FROM call_sites AS calls
+        JOIN call_scopes AS src ON src.version = calls.version AND src.scope = calls.caller
+        LEFT JOIN call_scopes AS dst ON dst.version = calls.version AND dst.scope = calls.callee
+        WHERE calls.version = ? AND calls.{column} = ? {resolved}
+        ORDER BY src.path, calls.start_line, calls.start_col, calls.end_line,
+                 calls.end_col, calls.rowid
+        LIMIT ?
+        """, (version, scope, limit)).fetchall()
+
+
+def read_calls(database, path, symbol=None, *, direction="outgoing", version=None,
+               definition_line=None, limit=100):
+    """Read one version of the graph using a single SQLite read transaction."""
+    validate_call_query(path, symbol, definition_line, limit)
+    if direction not in {"incoming", "outgoing"}:
+        raise ValueError("Direction must be incoming or outgoing")
+    if direction == "incoming" and not symbol:
+        raise ValueError("Incoming calls require --symbol")
+    with call_snapshot(database, version) as (db, version, available):
+        result = {"version": version, "available": available, "truncated": False, "calls": []}
+        if available:
+            scope = call_scope(db, version, path, symbol, definition_line)
+            if scope is not None:
+                rows = adjacent_calls(db, version, scope, direction, limit + 1)
+                result["truncated"] = len(rows) > limit
+                result["calls"] = [format_call(row) for row in rows[:limit]]
+        return result
+
+
+def trace_calls(database, path, symbol, *, depth=2, version=None, definition_line=None,
+                limit=100):
+    """Expand resolved outgoing calls to a bounded depth in one read transaction."""
+    validate_call_query(path, symbol, definition_line, limit)
+    if not symbol:
+        raise ValueError("Trace calls require --symbol")
+    if type(depth) is not int or not 0 <= depth <= 8:
+        raise ValueError("Trace depth must be between 0 and 8")
+
+    with call_snapshot(database, version) as (db, version, available):
+        result = {"version": version, "available": available, "truncated": False,
+                  "depth_limit": depth, "call_limit": limit, "calls": []}
+        if not available:
             return result
-        result["available"] = True
-        scopes = db.execute(
-            """SELECT scope FROM call_scopes WHERE version = ? AND path = ? AND name IS ?
-               AND (? IS NULL OR definition_line = ?) LIMIT 2""",
-            (version, path, symbol, definition_line, definition_line),
-        ).fetchall()
-        if not scopes:
-            if symbol is None:
-                return result
-            raise ValueError("Symbol not found in snapshot. Check --path, --symbol and --definition-line.")
-        if len(scopes) > 1:
-            raise ValueError("Multiple definitions match. Select one using --definition-line.")
-        column = "callee" if direction == "incoming" else "caller"
-        rows = db.execute(f"""
-            SELECT calls.*, src.path, src.name, src.definition_line,
-                   src.evidence_id AS caller_evidence,
-                   dst.path AS target_path, dst.name AS target_name,
-                   dst.definition_line AS target_line, dst.evidence_id AS target_evidence
-            FROM call_sites AS calls
-            JOIN call_scopes AS src ON src.version = calls.version AND src.scope = calls.caller
-            LEFT JOIN call_scopes AS dst ON dst.version = calls.version AND dst.scope = calls.callee
-            WHERE calls.version = ? AND calls.{column} = ?
-            ORDER BY src.path, calls.start_line, calls.start_col, calls.end_line,
-                     calls.end_col, calls.rowid
-            LIMIT ?
-            """, (version, scopes[0][0], limit + 1)).fetchall()
-        result["truncated"] = len(rows) > limit
-        result["calls"] = [format_call(row) for row in rows[:limit]]
+        root = call_scope(db, version, path, symbol, definition_line)
+        if depth == 0:
+            return result
+        queue = deque([(root, (root,), None)])
+        calls = result["calls"]
+        while queue:
+            caller, lineage, parent_index = queue.popleft()
+            rows = adjacent_calls(db, version, caller, "outgoing", limit + 1 - len(calls),
+                                  resolved_only=True)
+            for row in rows:
+                if len(calls) == limit:
+                    result["truncated"] = True
+                    return result
+                target = row["callee"]
+                cycle = target in lineage
+                item = format_call(row)
+                item.update(depth=len(lineage), cycle=cycle, parent_index=parent_index)
+                if not cycle and len(lineage) < depth:
+                    queue.append((target, lineage + (target,), len(calls)))
+                calls.append(item)
         return result
 
 

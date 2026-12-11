@@ -2,7 +2,7 @@
 
 [GitHub 仓库](https://github.com/511615/local-code-intelligence-agent)
 
-面向本地 Python Git 仓库的只读代码理解助手。Phase 0 已完成，本机已验收 4K 和 8K Vulkan GPU 推理。本机也通过 4K CUDA 对照。仓库快照、源码证据与三路检索可通过 CLI 使用。本地流式问答和源码跳转可通过浏览器使用。重新运行 `index` 后可用 `calls` 查询当前快照中的 Python 直接调用及调用者。复用同一个索引数据库时，后续 `index` 会复用未变化文件的解析结果，向量检索会复用已计算过的相同片段向量。
+面向本地 Python Git 仓库的只读代码理解助手。Phase 0 已完成，本机已验收 4K 和 8K Vulkan GPU 推理。本机也通过 4K CUDA 对照。仓库快照、源码证据与三路检索可通过 CLI 使用。本地流式问答和源码跳转可通过浏览器使用。重新运行 `index` 后可用 `calls` 查询当前快照中的 Python 直接调用及调用者，也可用 `trace` 按限定深度查看已解析的调用链和对应源码证据。复用同一个索引数据库时，后续 `index` 会复用未变化文件的解析结果，向量检索会复用已计算过的相同片段向量。
 
 | 文件 | 用途 |
 |---|---|
@@ -19,6 +19,8 @@
 | [配置](configs/mvp.example.toml) · [配置约定](configs/README.md) | Windows 4K 候选参数与配置加载契约 |
 | [AGENTS.md](AGENTS.md) · [进度](progress.md) | 项目协作规则与单一进度记录 |
 | [PRD 原稿](docs/source/01-PRD.md) · [TDD 原稿](docs/source/02-TDD.md) | 需求与设计来源 |
+
+调用链示例为 `python -m backend trace ./data/index.sqlite --path src/pkg/service.py --symbol handle --depth 3 --limit 100`。深度默认 2，最多 8 层；输出最多 500 条调用边。完整参数与证据字段见 [Phase 4](docs/phase-4.md#44-有界调用链)。
 
 下一工作包见开发计划，实际结果见进度记录。索引与检索使用配置模板。检索依赖锁见 requirements-retrieval.txt。
 
