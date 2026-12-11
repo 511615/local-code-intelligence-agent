@@ -102,3 +102,23 @@ class EditPreviewTests(unittest.TestCase):
             self.skipTest(f'Symlink creation unavailable: {error}')
         with self.assertRaises(WritebackConflict):
             _checked_target(self.repo, self.source.name)
+
+
+    def test_writeback_checks_worktree_without_running_configured_filter(self):
+        (self.repo / '.gitattributes').write_bytes(b'*.py filter=fixture\n')
+        git(self.repo, 'add', '.gitattributes')
+        git(self.repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '--quiet', '-m', 'attributes')
+        git(self.repo, 'config', 'filter.fixture.clean', 'lcia-fixture-nonexistent-command')
+        git(self.repo, 'config', 'filter.fixture.required', 'true')
+        old, new = 'VALUE = 1', 'VALUE = 2'
+        preview, edited = prepare_edit(self.repo, self.source.name, old, new)
+        original = self.source.read_bytes()
+        self.source.write_bytes(original + b'# draft\n')
+        arguments = self.repo, preview['base_revision'], self.source.name, old, new, edited
+        with self.assertRaises(WritebackConflict):
+            writeback_edit(*arguments)
+        self.assertEqual(self.source.read_bytes(), original + b'# draft\n')
+        self.source.write_bytes(original)
+        self.assertEqual(writeback_edit(*arguments)['status'], 'written')
+        self.assertEqual(self.source.read_bytes(), edited)

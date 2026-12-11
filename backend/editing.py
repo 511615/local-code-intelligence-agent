@@ -98,11 +98,23 @@ def _checked_target(root: Path, path: str) -> tuple[Path, os.stat_result]:
 
 
 def _require_clean_worktree(repository: Path, temporary: str | None = None) -> None:
-    entries = git(repository, 'ls-files', '-v', '-z', local_only=True).stdout.split(b'\0')
+    entries = git(repository, 'ls-files', '-v', '--stage', '-z', local_only=True).stdout.split(b'\0')
     if any(entry[:1] == b'S' or entry[:1].islower() for entry in entries if entry):
         raise WritebackConflict('Git 索引含可能隐藏文件变化的标记，请检查后重新预览')
+    if any(entry[2:9] == b'160000 ' for entry in entries):
+        raise WritebackConflict('工作区包含子模块，无法安全写回')
+    filters = git(repository, 'config', '--null', '--name-only', '--get-regexp',
+                  r'^filter\..*\.(clean|process|required)$', check=False, local_only=True)
+    if filters.returncode not in (0, 1):
+        filters.check_returncode()
+    # Git status can run content filters while refreshing the index.
+    options = ['-c', 'core.fsmonitor=false']
+    for key in sorted(set(filters.stdout.split(b'\0')) - {b''}):
+        name = key.decode('utf-8')
+        value = 'false' if name.endswith('.required') else ''
+        options.extend(('-c', f'{name}={value}'))
     exclusion = ('--', '.', f':(top,exclude,literal){temporary}') if temporary else ()
-    if git(repository, '-c', 'core.fsmonitor=false', 'status', '--porcelain=v1',
+    if git(repository, *options, 'status', '--porcelain=v1',
            '--untracked-files=all', '--ignore-submodules=none', *exclusion, local_only=True).stdout:
         raise WritebackConflict('工作区存在未提交修改，请处理后重新预览')
 
