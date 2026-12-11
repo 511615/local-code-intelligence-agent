@@ -16,6 +16,7 @@ import sys
 import tokenize
 
 from . import call_graph
+from .read_budget import read_connection
 
 EXCLUDED = {
     ".git", ".venv", ".venv311", "venv", "__pycache__", "node_modules",
@@ -355,9 +356,8 @@ def capture(db, root, root_name, head, limits, cache_enabled=False):
     return {"version": version, "git_head": head, "files": len(manifest), "chunks": count}
 
 
-def read_evidence(database, evidence_id=None, version=None):
-    uri = Path(database).resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
+def read_evidence(database, evidence_id=None, version=None, *, deadline=None):
+    with read_connection(database, deadline) as db:
         db.row_factory = sqlite3.Row
         if evidence_id is not None:
             result = db.execute("SELECT * FROM evidence WHERE id = ?", (evidence_id,)).fetchone()
@@ -371,8 +371,13 @@ def read_evidence(database, evidence_id=None, version=None):
             version = active[0]
         if not db.execute("SELECT 1 FROM snapshots WHERE version = ?", (version,)).fetchone():
             raise ValueError("Unknown snapshot version")
-        return [dict(row) for row in db.execute(
+        rows = []
+        for row in db.execute(
             """SELECT id, version, path, name, kind, start_line, end_line FROM evidence
                WHERE version = ? ORDER BY path, start_line, end_line, kind, id""",
             (version,),
-        )]
+        ):
+            if deadline is not None:
+                deadline.remaining()
+            rows.append(dict(row))
+        return rows

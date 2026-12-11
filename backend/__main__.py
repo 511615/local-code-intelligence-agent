@@ -59,7 +59,26 @@ def main():
     ask.add_argument("query")
     ask.add_argument("--version")
     ask.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    analyze = commands.add_parser("analyze", help="Start or resume a read-only call chain explanation")
+    analyze.add_argument("database", type=Path)
+    analyze.add_argument("task", type=Path)
+    analyze.add_argument("--resume", action="store_true")
+    analyze.add_argument("--path")
+    analyze.add_argument("--symbol")
+    analyze.add_argument("--question")
+    analyze.add_argument("--definition-line", type=int)
+    analyze.add_argument("--version")
+    analyze.add_argument("--depth", type=int)
+    analyze.add_argument("--limit", type=int)
+    analyze.add_argument("--config", type=Path)
     args = parser.parse_args()
+    if args.command == "analyze":
+        start_options = (args.path, args.symbol, args.question, args.definition_line,
+                         args.version, args.depth, args.limit, args.config)
+        if args.resume and any(value is not None for value in start_options):
+            analyze.error("--resume does not accept task start options")
+        if not args.resume and any(value is None for value in start_options[:3]):
+            analyze.error("starting a task requires --path, --symbol and --question")
 
     try:
         if args.command == "index":
@@ -85,11 +104,28 @@ def main():
             with args.config.open("rb") as stream:
                 config = tomllib.load(stream)
             result = asyncio.run(ask_snapshot(args.database, args.query, config, args.version))
+        elif args.command == "analyze":
+            result = analyze_snapshot(args)
         else:
             result = read_evidence(args.database, evidence_id=args.id)
     except (OSError, ValueError, KeyError, ImportError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=True, indent=2))
+    if args.command == "analyze" and result["status"] == "failed":
+        parser.exit(1)
+
+
+def analyze_snapshot(args):
+    from .workflow import analyze
+
+    if args.resume:
+        return analyze(args.database, args.task, resume=True)
+    with (args.config or DEFAULT_CONFIG).open("rb") as stream:
+        config = tomllib.load(stream)
+    return analyze(args.database, args.task, config=config, path=args.path, symbol=args.symbol,
+                   question=args.question, definition_line=args.definition_line, version=args.version,
+                   depth=2 if args.depth is None else args.depth,
+                   limit=100 if args.limit is None else args.limit)
 
 
 def search_snapshot(args):

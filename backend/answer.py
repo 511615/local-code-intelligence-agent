@@ -26,6 +26,10 @@ class InferenceError(RuntimeError):
     pass
 
 
+class TransientInferenceError(InferenceError):
+    pass
+
+
 async def tokenize(http, question, evidence):
     data = json.dumps({"question": question, "evidence": evidence}, ensure_ascii=False)
     data = data.replace("<", r"\u003c").replace(">", r"\u003e")
@@ -170,8 +174,7 @@ def final_answer(output, evidence):
 
 
 async def ask(database, question, config, version=None, *, on_delta=None, trace=None):
-    if not question.strip() or len(question) > 8192:
-        raise ValueError("Question must contain 1 to 8192 characters")
+    validate_question(question)
     start = perf_counter()
     base_url, timeout, input_budget, output_budget = inference_config(config["inference"])
     retrieval = Settings(**config["retrieval"])
@@ -191,6 +194,25 @@ async def ask(database, question, config, version=None, *, on_delta=None, trace=
         # Let an in-progress cache write finish before the server releases its task lock.
         await asyncio.gather(search, return_exceptions=True)
         raise
+    result = await answer_candidates(question, candidates, version, (base_url, timeout, input_budget, output_budget),
+                                     on_delta=on_delta)
+    prompt_ids = result.pop("prompt_evidence_ids")
+    if trace is not None:
+        trace["candidates"] = [{"id": key, "source": source} for key, source in ranked.items()]
+        trace["prompt_evidence_ids"] = prompt_ids
+    result["elapsed_ms"] = (perf_counter() - start) * 1000
+    return result
+
+
+def validate_question(question):
+    if not isinstance(question, str) or not question.strip() or len(question) > 8192:
+        raise ValueError("Question must contain 1 to 8192 characters")
+
+
+async def answer_candidates(question, candidates, version, limits, *, on_delta=None):
+    """Generate from ordered, already selected evidence without performing retrieval."""
+    start = perf_counter()
+    base_url, timeout, input_budget, output_budget = limits
     tokens, evidence, output, output_count, first = [], {}, "", 0, None
     if candidates:
         try:
@@ -206,18 +228,17 @@ async def ask(database, question, config, version=None, *, on_delta=None, trace=
                             http, tokens, output_budget, on_delta,
                         )
         except (TimeoutError, httpx.TimeoutException) as error:
-            raise InferenceError("Local question timed out") from error
-        except (httpx.HTTPError, KeyError, AttributeError, json.JSONDecodeError) as error:
+            raise TransientInferenceError("Local question timed out") from error
+        except httpx.ConnectError as error:
+            raise TransientInferenceError("Local model connection failed") from error
+        except (httpx.HTTPError, KeyError, AttributeError, TypeError, json.JSONDecodeError) as error:
             raise InferenceError("Local model request or response failed") from error
-
-    if trace is not None:
-        trace["candidates"] = [{"id": key, "source": source} for key, source in ranked.items()]
-        trace["prompt_evidence_ids"] = [row["id"] for row in evidence.values()]
     answer, references = final_answer(output, evidence)
     return {
         "status": "answered" if references else "insufficient_evidence",
         "answer": answer, "references": references, "version": version,
         "prompt_version": "grounded-v4",
+        "prompt_evidence_ids": [row["id"] for row in evidence.values()],
         "input_tokens": len(tokens) if evidence else 0, "output_tokens": output_count,
         "skipped_evidence": len(candidates) - len(evidence), "first_token_ms": first,
         "elapsed_ms": (perf_counter() - start) * 1000,

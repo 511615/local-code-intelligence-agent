@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .read_budget import read_connection
 from .snapshot import read_evidence
 
 
@@ -93,19 +94,22 @@ def terms(text):
 
 
 class Retrieval:
-    def __init__(self, database, version=None):
+    def __init__(self, database, version=None, *, deadline=None):
         self.database = Path(database).resolve()
+        self.deadline = deadline
         # Resolve active exactly once, even if this snapshot contains zero evidence rows.
-        with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as db:
-            if version is None:
+        if version is None:
+            with read_connection(self.database, deadline) as db:
                 active = db.execute("SELECT version FROM active WHERE singleton = 1").fetchone()
                 if active is None:
                     raise ValueError("No published snapshot")
                 version = active[0]
         self.version = version
-        metadata = read_evidence(self.database, version=version)
+        metadata = read_evidence(self.database, version=version, deadline=deadline)
         spans = {}
         for row in metadata:
+            if deadline is not None:
+                deadline.remaining()
             key = row["path"], row["start_line"], row["end_line"]
             if key not in spans or (spans[key]["name"] is None and row["name"] is not None):
                 spans[key] = row
@@ -121,8 +125,10 @@ class Retrieval:
             self.lexical.close()
 
     def corpus(self):
-        with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as db:
+        with read_connection(self.database, self.deadline) as db:
             for row in self.rows:
+                if self.deadline is not None:
+                    self.deadline.remaining()
                 source, = db.execute("SELECT source FROM evidence WHERE id = ?", (row["id"],)).fetchone()
                 yield row["path"], row["name"] or "", source
 
@@ -131,6 +137,9 @@ class Retrieval:
             return
         db = sqlite3.connect(":memory:")
         try:
+            if self.deadline is not None:
+                self.deadline.remaining()
+                db.set_progress_handler(self.deadline.expired, 1000)
             db.execute("""CREATE VIRTUAL TABLE search USING fts5(
                 path, name, source, tokenize="unicode61 tokenchars '_'"
             )""")
@@ -259,10 +268,15 @@ class Retrieval:
             return []
         self.prepare_bm25()
         match = " OR ".join(f'"{token}"' for token in tokens)
-        return [(i, -score) for i, score in self.lexical.execute(
+        ranked = []
+        for i, score in self.lexical.execute(
             """SELECT rowid, bm25(search, 2.0, 4.0, 1.0) AS score FROM search
                WHERE search MATCH ? ORDER BY score, rowid""", (match,)
-        )]
+        ):
+            if self.deadline is not None:
+                self.deadline.remaining()
+            ranked.append((i, -score))
+        return ranked
 
     def rank_vector(self, query, encoder, batch_size):
         import numpy as np

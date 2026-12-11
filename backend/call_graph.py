@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 import sqlite3
 
+from .read_budget import read_connection
+
 RULE_VERSION = "python-calls-v4"
 MAX_CALLS = 100_000
 SCHEMA = """
@@ -727,9 +729,8 @@ def validate_call_query(path, symbol, definition_line, limit):
 
 
 @contextmanager
-def call_snapshot(database, version):
-    uri = Path(database).resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
+def call_snapshot(database, version, *, deadline=None):
+    with read_connection(database, deadline) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         if version is None:
@@ -798,7 +799,7 @@ def read_calls(database, path, symbol=None, *, direction="outgoing", version=Non
 
 
 def trace_calls(database, path, symbol, *, depth=2, version=None, definition_line=None,
-                limit=100):
+                limit=100, include_origin=False, deadline=None):
     """Expand resolved outgoing calls to a bounded depth in one read transaction."""
     validate_call_query(path, symbol, definition_line, limit)
     if not symbol:
@@ -806,21 +807,35 @@ def trace_calls(database, path, symbol, *, depth=2, version=None, definition_lin
     if type(depth) is not int or not 0 <= depth <= 8:
         raise ValueError("Trace depth must be between 0 and 8")
 
-    with call_snapshot(database, version) as (db, version, available):
+    with call_snapshot(database, version, deadline=deadline) as (db, version, available):
         result = {"version": version, "available": available, "truncated": False,
                   "depth_limit": depth, "call_limit": limit, "calls": []}
         if not available:
             return result
         root = call_scope(db, version, path, symbol, definition_line)
+        if include_origin:
+            origin = db.execute("""
+                SELECT s.path, s.name, s.definition_line, s.evidence_id, e.kind
+                FROM call_scopes AS s
+                LEFT JOIN evidence AS e ON e.version = s.version AND e.id = s.evidence_id
+                WHERE s.version = ? AND s.scope = ?
+                """, (version, root)).fetchone()
+            if origin is None or origin["kind"] not in {"function", "method"}:
+                raise ValueError("Start symbol must be a function or method with indexed definition evidence")
+            result["origin"] = dict(origin)
         if depth == 0:
             return result
         queue = deque([(root, (root,), None)])
         calls = result["calls"]
         while queue:
+            if deadline is not None:
+                deadline.remaining()
             caller, lineage, parent_index = queue.popleft()
             rows = adjacent_calls(db, version, caller, "outgoing", limit + 1 - len(calls),
                                   resolved_only=True)
             for row in rows:
+                if deadline is not None:
+                    deadline.remaining()
                 if len(calls) == limit:
                     result["truncated"] = True
                     return result

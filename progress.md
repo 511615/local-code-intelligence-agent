@@ -108,3 +108,16 @@
 - `trace` 已支持向外多层追踪、分支关联、递归终止和同版本源码证据。输出上限精确标记，旧快照缺少调用索引时返回不可用。现有 `calls` 与 `trace` 共用只读快照查询。
 - 固定 Marshmallow 样本索引 37 个文件和 2,022 个片段，实际 CLI 查到 `tests/test_utils.py:228` 调用 `tests/base.py:65` 的定义。调用者、调用点和目标证据均成功回读。测试夹具验证两跳跨文件和历史快照稳定性。
 - `./.venv311/Scripts/python.exe -m unittest discover -s tests -v` 通过 38/38，`pip check` 与 `git diff --check` 通过。下一工作包为 G07 多步只读分析的验收契约。
+
+## Phase 4.5 规格复核
+
+- 核对 Phase 4.4 提交 `c5131cd` 与 `origin/main` 一致。为 G07 拟定首个固定三步的只读调用链解释任务，采用 CLI 和独立本地任务 SQLite 文件。详见 [Phase 4.5 规格](docs/phase-4.5.md)。
+- 复核补齐零深度和空链的起点证据、恢复参数固定、初始化中断、索引文件别名与 SQLite 附属文件保护、失败重试分类，以及 BM25 构建的软截止验收。
+- 现有问答专项 5/5、全量测试 38/38 通过，`pip check` 与文档差异检查通过。独立审阅结论和用户确认待收齐，功能实现及 CUDA 验收尚未开始。
+
+## Phase 4.5 本机验收
+
+- 交付 `analyze` 和 `analyze --resume`。依次追踪调用、整理同一快照的证据、生成带引用说明。独立 SQLite 任务文件记录每步状态和结果，保存模型失败次数。恢复复用已提交步骤。
+- 在固定 Marshmallow 归档上跑通 CUDA 4K，确认 29/29 层加载到 GPU。中断正在生成的任务后恢复，前两步复用，模型阶段分别耗时 2.76 秒和 2.79 秒。两次均定位 `tests/test_utils.py:228` 的调用，正文引用 `tests/base.py:65–68`，回答年、月、日三项比较。要求正文同时引用两处的单独尝试返回证据不足。
+- `./.venv311/Scripts/python.exe -m unittest discover -s tests -p test_workflow.py -v` 通过 8/8，`./.venv311/Scripts/python.exe -m unittest discover -s tests -v` 通过 46/46。`pip check` 和 `git diff --check` 通过。原始记录路径及复跑命令见 [Phase 4.5](docs/phase-4.5.md#本机验收结果)。
+- 下一工作包为 G09 历史状态管理，先明确历史记录与快照的关联及验收范围。
