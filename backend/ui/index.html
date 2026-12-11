@@ -49,6 +49,24 @@
       <pre id="source"></pre>
     </section>
   </section>
+  <form id="test-edit" hidden>
+    <h2>隔离测试</h2>
+    <label for="test-path">已提交的 Python 文件</label>
+    <input id="test-path" placeholder="src/example.py" maxlength="4096" required>
+    <label for="test-old">要替换的原文</label>
+    <textarea id="test-old" rows="3" maxlength="262144" required></textarea>
+    <label for="test-new">替换后的内容</label>
+    <textarea id="test-new" rows="3" maxlength="262144"></textarea>
+    <button id="test-preview" type="submit">预览修改</button>
+    <section id="test-review" hidden>
+      <h3>待批准的修改</h3>
+      <pre id="test-plan"></pre>
+      <pre id="test-diff" tabindex="0"></pre>
+      <button id="test-approve" type="button" disabled>批准并运行</button>
+    </section>
+    <p id="test-status" role="status"></p>
+    <pre id="test-output" tabindex="0" hidden></pre>
+  </form>
 </main>
 </body>
 </html>

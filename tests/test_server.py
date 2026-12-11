@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from backend.answer import InferenceError
 from backend.history import History
+from backend.sandbox import SandboxError
 from backend.server import create_app
 from backend.snapshot import build_snapshot, git, read_evidence
 
@@ -66,6 +67,63 @@ class ServerTests(unittest.TestCase):
                 citation = client.get(url).json()
                 self.assertTrue(citation["historical"])
                 self.assertIn("return 4", citation["source"])
+
+    def test_browser_test_preview_requires_flag_and_consumes_approval(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "--quiet")
+            source = repo / "demo.py"
+            source.write_bytes(b"VALUE = 1\n")
+            git(repo, "add", "demo.py")
+            git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "--no-verify", "-m", "fixture")
+            db = root / "index.sqlite"
+            with Path("configs/mvp.example.toml").open("rb") as stream:
+                config = tomllib.load(stream)
+            origin = "http://127.0.0.1:8000"
+            edit = {"path": "demo.py", "old_text": "VALUE = 1", "new_text": "VALUE = 2"}
+
+            def headers(client):
+                token = re.search(r'name="local-session" content="([^"]+)"', client.get("/").text)[1]
+                return {"Origin": origin, "X-Local-Session": token}
+
+            with TestClient(create_app(repo, db, config), base_url=origin) as client:
+                self.assertEqual(client.post("/api/test-preview", headers=headers(client),
+                                             json=edit).status_code, 404)
+            config["features"]["allow_test_execution"] = True
+            with TestClient(create_app(repo, db, config), base_url=origin) as client, \
+                    patch("backend.server.run_isolated_tests", side_effect=[
+                        {"status": "failed", "exit_code": 1}, SandboxError("missing test image"),
+                    ]) as run:
+                auth = headers(client)
+                preview = client.post("/api/test-preview", headers=auth, json=edit).json()
+                self.assertIn("+VALUE = 2", preview["diff"])
+                approval = {"approval": preview["approval"]}
+                self.assertEqual(client.post("/api/test-run", json=approval).status_code, 403)
+                self.assertEqual(client.post("/api/test-run", headers=auth, json={
+                    **approval, "command": "unexpected",
+                }).status_code, 422)
+                run.assert_not_called()
+                source.write_bytes(b"VALUE = 3\n")
+                git(repo, "add", "demo.py")
+                git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--quiet", "--no-verify", "-m", "another revision")
+                response = client.post("/api/test-run", headers=auth, json=approval)
+                self.assertEqual(response.json()["status"], "failed")
+                candidate = run.call_args.args[0]
+                self.assertEqual(candidate.base_revision, preview["base_revision"])
+                self.assertEqual(candidate.edited_bytes, b"VALUE = 2\n")
+                self.assertTrue(run.call_args.kwargs["approved"])
+                self.assertEqual(client.post("/api/test-run", headers=auth, json=approval).status_code, 409)
+                newer = client.post("/api/test-preview", headers=auth,
+                                    json={**edit, "old_text": "VALUE = 3"}).json()
+                response = client.post("/api/test-run", headers=auth, json={"approval": newer["approval"]})
+                self.assertEqual(response.json()["status"], "execution_error")
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(source.read_bytes(), b"VALUE = 3\n")
+
 
 class HistoryTests(unittest.TestCase):
     origin = "http://127.0.0.1:8000"

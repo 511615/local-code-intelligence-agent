@@ -26,20 +26,20 @@ def prepare_edit(repository: Path, path: str, old_text: str, new_text: str) -> t
 
     root = repository.resolve(strict=True)
     try:
-        if git(root, 'rev-parse', '--show-prefix').stdout.strip():
+        if git(root, 'rev-parse', '--show-prefix', local_only=True).stdout.strip():
             raise ValueError('Pass the Git worktree root')
         options = ('--no-replace-objects', '--literal-pathspecs')
-        revision = git(root, *options, 'rev-parse', '--verify', 'HEAD^{commit}').stdout.decode('ascii').strip()
-        entry = git(root, *options, 'ls-tree', '-z', revision, '--', path).stdout
+        revision = git(root, *options, 'rev-parse', '--verify', 'HEAD^{commit}', local_only=True).stdout.decode('ascii').strip()
+        entry = git(root, *options, 'ls-tree', '-z', revision, '--', path, local_only=True).stdout
         metadata, separator, name = entry.partition(b'\t')
         if separator != b'\t' or name != path.encode('utf-8') + b'\0':
             raise ValueError('Choose one Python file tracked in HEAD')
         mode, kind, object_id = metadata.decode('ascii').split()
         if mode not in ('100644', '100755') or kind != 'blob':
             raise ValueError('Choose a regular tracked file')
-        if int(git(root, *options, 'cat-file', '-s', object_id).stdout) > MAX_SOURCE_BYTES:
+        if int(git(root, *options, 'cat-file', '-s', object_id, local_only=True).stdout) > MAX_SOURCE_BYTES:
             raise ValueError('Source exceeds the file size limit')
-        original = git(root, *options, 'cat-file', 'blob', object_id).stdout.decode('utf-8')
+        original = git(root, *options, 'cat-file', 'blob', object_id, local_only=True).stdout.decode('utf-8')
     except subprocess.CalledProcessError as error:
         raise ValueError('Could not read a committed Git revision and source file') from error
 

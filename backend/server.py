@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import OrderedDict
+from dataclasses import asdict
 from contextlib import closing, suppress
 import json
 import logging
@@ -10,6 +11,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import subprocess
+from time import monotonic
 import tomllib
 
 from anyio import CancelScope, to_thread
@@ -19,8 +21,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .answer import InferenceError, ask, inference_config, summarize_history
+from .editing import MAX_SOURCE_BYTES
 from .history import History
 from .read_budget import read_connection
+from .sandbox import (FIXED_TEST_COMMAND, SandboxError, SandboxLimits,
+                      prepare_test_request, run_isolated_tests)
 from .snapshot import Limits, build_snapshot, git, read_evidence
 
 
@@ -31,6 +36,18 @@ class Question(BaseModel):
     model_config = ConfigDict(extra='forbid')
     question: str = Field(min_length=1, max_length=8192)
     history_id: int | None = Field(default=None, strict=True, ge=1, le=2**63 - 1)
+
+
+class TestEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    path: str = Field(min_length=1, max_length=4096)
+    old_text: str = Field(min_length=1, max_length=MAX_SOURCE_BYTES)
+    new_text: str = Field(max_length=MAX_SOURCE_BYTES)
+
+
+class TestApproval(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    approval: str = Field(min_length=1, max_length=64)
 
 
 class TaskStream(StreamingResponse):
@@ -66,6 +83,7 @@ def create_app(repository, database, config, *, history_db=None):
     session = secrets.token_urlsafe()
     task_lock = asyncio.Lock()
     citations = OrderedDict()
+    tests_enabled = config.get("features", {}).get("allow_test_execution") is True
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     app.mount("/assets", StaticFiles(directory=PAGE), name="assets")
 
@@ -125,7 +143,52 @@ def create_app(repository, database, config, *, history_db=None):
         result = {"repository": repository.name, "snapshot": snapshot(), "busy": task_lock.locked()}
         if history is not None:
             result["history_enabled"] = True
+        if tests_enabled:
+            result["tests_enabled"] = True
         return result
+
+    if tests_enabled:
+        test_limits = SandboxLimits()
+        pending = None
+
+        @app.post("/api/test-preview")
+        async def test_preview(body: TestEdit):
+            nonlocal pending
+            if task_lock.locked():
+                raise HTTPException(409, "已有任务正在运行")
+            async with task_lock:
+                pending = None
+                try:
+                    candidate = await to_thread.run_sync(prepare_test_request, repository, body.path,
+                                                         body.old_text, body.new_text)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    raise HTTPException(400, str(error)) from error
+                approval = secrets.token_urlsafe()
+                pending = approval, monotonic() + 300, candidate
+                return {"approval": approval, "base_revision": candidate.base_revision,
+                        "path": candidate.path, "diff": candidate.diff,
+                        "command": FIXED_TEST_COMMAND, "limits": asdict(test_limits)}
+
+        @app.post("/api/test-run")
+        async def test_run(body: TestApproval):
+            nonlocal pending
+            if task_lock.locked():
+                raise HTTPException(409, "已有任务正在运行，请稍后重试")
+            async with task_lock:
+                if pending is not None and monotonic() >= pending[1]:
+                    pending = None
+                if pending is None or not secrets.compare_digest(body.approval.encode(), pending[0].encode()):
+                    raise HTTPException(409, "预览已失效，请重新预览修改")
+                _, _, candidate = pending
+                pending = None
+
+                def execute():
+                    return run_isolated_tests(candidate, approved=True, limits=test_limits)
+
+                try:
+                    return await to_thread.run_sync(execute)
+                except (SandboxError, OSError, ValueError, subprocess.SubprocessError) as error:
+                    return {"status": "execution_error", "message": str(error)}
 
     @app.post("/api/index")
     async def index():

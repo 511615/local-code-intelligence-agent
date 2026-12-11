@@ -3,6 +3,8 @@
 const byId = (id) => document.getElementById(id);
 const session = document.querySelector('meta[name="local-session"]').content;
 let ready = false;
+let testApproval = null;
+let testing = false;
 let running = null;
 let historyEnabled = false;
 let historyCursor = null;
@@ -22,6 +24,10 @@ function setFollowup(entry) {
 }
 
 function controls(busy) {
+  busy ||= testing;
+  byId("test-preview").disabled = busy;
+  byId("test-approve").disabled = busy || !testApproval;
+  for (const id of ["test-path", "test-old", "test-new"]) byId(id).disabled = busy;
   byId("index").disabled = busy;
   byId("submit").disabled = busy || !ready;
   byId("history").inert = Boolean(running);
@@ -42,6 +48,7 @@ async function request(path, options = {}) {
 async function refresh() {
   const data = await (await request("/api/status")).json();
   ready = Boolean(data.snapshot);
+  byId("test-edit").hidden = !data.tests_enabled;
   if (data.history_enabled && !historyEnabled) {
     historyEnabled = true;
     byId("history").hidden = false;
@@ -53,7 +60,7 @@ async function refresh() {
     : "尚未导入";
   byId("index").textContent = ready ? "重建索引" : "导入仓库";
   controls(data.busy || Boolean(running));
-  if (data.busy && !running) setTimeout(() => refresh().catch(() => controls(false)), 500);
+  if (data.busy && !running && !testing) setTimeout(() => refresh().catch(() => controls(false)), 500);
 }
 
 async function showEvidence(path) {
@@ -214,7 +221,7 @@ byId("followup-clear").addEventListener("click", () => setFollowup(null));
 
 byId("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (running) return;
+  if (running || testing) return;
   const question = byId("question").value.trim();
   if (!question) return;
   ++view;
@@ -260,4 +267,84 @@ byId("ask").addEventListener("submit", async (event) => {
 });
 
 byId("cancel").addEventListener("click", () => running?.abort());
+function clearTestPreview() {
+  testApproval = null;
+  byId("test-review").hidden = true;
+  byId("test-approve").disabled = true;
+  byId("test-output").hidden = true;
+  byId("test-status").textContent = "";
+}
+
+async function sendTestRequest(endpoint, body) {
+  const response = await request(endpoint, {
+    method: "POST", headers: {...sessionHeaders, "Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  return response.json();
+}
+
+byId("test-edit").addEventListener("input", clearTestPreview);
+byId("test-edit").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (testing || running) return;
+  const edit = {
+    path: byId("test-path").value,
+    old_text: byId("test-old").value,
+    new_text: byId("test-new").value,
+  };
+  clearTestPreview();
+  testing = true;
+  controls(true);
+  byId("test-status").textContent = "正在生成差异…";
+  try {
+    const plan = await sendTestRequest("/api/test-preview", edit);
+    const limits = plan.limits;
+    byId("test-plan").textContent = [
+      `提交 ${plan.base_revision} · ${plan.path}`,
+      plan.command.join(" "),
+      `时间 ${limits.timeout_seconds} 秒 · 输出 ${limits.output_bytes / 1024} KiB`,
+      `内存 ${limits.memory} · CPU ${limits.cpus} 核 · 进程 ${limits.pids}`,
+      `临时磁盘 ${limits.tmpfs} · 共享内存 ${limits.shm_size}`,
+      `快照 ${limits.max_files} 文件、${limits.max_snapshot_bytes / 1048576} MiB · 单文件 ${limits.max_file_bytes / 1048576} MiB`,
+    ].join("\n");
+    byId("test-diff").textContent = plan.diff;
+    testApproval = plan.approval;
+    byId("test-review").hidden = false;
+    byId("test-status").textContent = "请核对差异并批准。预览有效期为 5 分钟。";
+  } catch (error) {
+    byId("test-status").textContent = error.message;
+  } finally {
+    testing = false;
+    await refresh().catch(() => controls(false));
+  }
+});
+
+byId("test-approve").addEventListener("click", async () => {
+  if (!testApproval || testing || running) return;
+  const approval = testApproval;
+  testApproval = null;
+  testing = true;
+  controls(true);
+  byId("test-status").textContent = "隔离测试正在运行…";
+  try {
+    const result = await sendTestRequest("/api/test-run", {approval});
+    const labels = {passed: "测试通过", failed: "测试失败", timeout: "测试超时",
+      cancelled: "测试已取消", output_limit: "输出超过上限", execution_error: "执行错误"};
+    const details = [labels[result.status] ?? result.status];
+    if (result.exit_code != null) details.push(`退出码 ${result.exit_code}`);
+    if (result.elapsed_seconds != null) details.push(`${result.elapsed_seconds} 秒`);
+    if (result.message) details.push(result.message);
+    byId("test-status").textContent = details.join(" · ");
+    const output = [result.stdout && `标准输出\n${result.stdout}`,
+      result.stderr && `标准错误\n${result.stderr}`].filter(Boolean).join("\n\n");
+    byId("test-output").textContent = output;
+    byId("test-output").hidden = !output;
+  } catch (error) {
+    byId("test-status").textContent = error.message;
+  } finally {
+    testing = false;
+    await refresh().catch(() => controls(false));
+  }
+});
+
 refresh().catch((error) => { byId("status").textContent = error.message; });

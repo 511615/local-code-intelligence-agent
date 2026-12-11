@@ -212,7 +212,7 @@ def _valid_git_path(raw_path: bytes) -> str:
 
 
 def _tree_entries(repository: Path, revision: str, limits: SandboxLimits) -> list[tuple[str, str, str, int]]:
-    raw = git(repository, "--no-replace-objects", "ls-tree", "-r", "-l", "-z", revision).stdout
+    raw = git(repository, "--no-replace-objects", "ls-tree", "-r", "-l", "-z", revision, local_only=True).stdout
     if len(raw) > 16 * 1024 * 1024:
         raise SandboxError("snapshot file list exceeds the size limit")
     entries = []
@@ -246,6 +246,7 @@ def _tree_entries(repository: Path, revision: str, limits: SandboxLimits) -> lis
 
 def _read_blobs(repository: Path, entries: list[tuple[str, str, str, int]]) -> list[bytes]:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     input_data = "".join(f"{object_id}\n" for _, object_id, _, _ in entries).encode("ascii")
     result = subprocess.run(
         ["git", "--no-optional-locks", "-C", str(repository), "--no-replace-objects",

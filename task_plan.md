@@ -6,11 +6,11 @@
 
 ## Next Step
 
-进入 Phase 5.2，接入网页审批与结果查看，并评估基于已验收隔离测试的安全回写流程。
+评审 Phase 5.3 的安全回写流程，明确提交基线、未提交修改冲突和写入失败时的处理。
 
 ## Current Phase
 
-Phase 0 至 Phase 4.7 已完成。Phase 5.0 的差异预览、Phase 5.1 的命令行隔离测试入口均已实现。Phase 5.1 通过固定夹具、真实临时仓库及项目完整测试验收。网页审批与安全回写尚未实现。实际验证与交付记录见 [progress.md](progress.md)。
+Phase 0 至 Phase 4.7 已完成。Phase 5.0 的差异预览、Phase 5.1 的命令行隔离测试入口均已实现。Phase 5.1 通过固定夹具、真实临时仓库及项目完整测试验收。Phase 5.2 的网页审批和结果展示已通过本机验收。安全回写进入下一阶段评审。实际验证与交付记录见 [progress.md](progress.md)。
 
 ## Phases
 
@@ -63,7 +63,7 @@ Phase 0 至 Phase 4.7 已完成。Phase 5.0 的差异预览、Phase 5.1 的命�
 ### Phase 5: 有限修改、隔离测试与产品化
 - **Status:** in_progress
 - Phase 5.0 已交付基于 Git 提交的命令行差异预览，并完成 WSL 2 + rootless Podman 的隔离与资源限制实测。详见 [Phase 5.0](docs/phase-5.0.md)。Phase 5.1 的实现范围与验收见 [Phase 5.1](docs/phase-5.1.md)。
-- Phase 5.1 已完成命令行隔离测试。Phase 5.2 接入网页审批和结果查看，安全回写单独评审。
+- Phase 5.1 已完成命令行隔离测试。[Phase 5.2](docs/phase-5.2.md) 已交付网页审批和结果查看。安全回写单独评审。
 - 独立核算 SWE-bench 和完整多页面 UI 的范围。以安装复现、演示和运行报告收尾。
 
 ## Decisions Made

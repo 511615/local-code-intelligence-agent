@@ -68,8 +68,10 @@ class Limits:
                 raise ValueError("Index limits must be positive integers")
 
 
-def git(root, *args, check=True):
+def git(root, *args, check=True, local_only=False):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    if local_only:
+        env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
     return subprocess.run(
         ["git", "--no-optional-locks", "-C", str(root), *args],
         capture_output=True, check=check, timeout=30, env=env,
