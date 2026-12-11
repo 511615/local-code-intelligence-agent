@@ -20,6 +20,10 @@
   <form id="ask">
     <label for="question">关于这个仓库，你想了解什么？</label>
     <textarea id="question" maxlength="8192" rows="4" required></textarea>
+    <div id="followup" hidden>
+      <p id="followup-question" role="status"></p>
+      <button id="followup-clear" type="button">取消追问来源</button>
+    </div>
     <div class="actions">
       <button id="submit" disabled>提问</button>
       <button type="button" id="cancel" hidden>停止生成</button>
@@ -39,6 +43,7 @@
     <p id="usage"></p>
     <div class="citations" id="citations"></div>
     <button id="history-delete" type="button" hidden>删除这条历史记录</button>
+    <button id="history-followup" type="button" hidden>基于此问答追问</button>
     <section id="evidence" tabindex="-1" hidden>
       <h2 id="location">源码</h2>
       <pre id="source"></pre>

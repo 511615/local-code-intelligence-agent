@@ -12,13 +12,22 @@ let evidenceRequest = 0;
 let selectedEntry = null;
 let selectedEntryId = null;
 let deleting = false;
+let followupEntryId = null;
 const sessionHeaders = {"X-Local-Session": session};
+
+function setFollowup(entry) {
+  followupEntryId = entry?.id ?? null;
+  byId("followup").hidden = !entry;
+  byId("followup-question").textContent = entry ? "追问来源 · " + entry.question : "";
+}
 
 function controls(busy) {
   byId("index").disabled = busy;
   byId("submit").disabled = busy || !ready;
   byId("history").inert = Boolean(running);
   byId("history-delete").disabled = Boolean(running) || deleting;
+  byId("followup-clear").disabled = Boolean(running);
+  byId("history-followup").disabled = Boolean(running) || deleting;
 }
 
 async function request(path, options = {}) {
@@ -95,6 +104,13 @@ function showAnswer(result, entryId) {
   byId("answer").textContent = result.answer || "现有源码证据不足以回答。";
   byId("usage").textContent = '输入 ' + result.input_tokens + ' Token · 输出 ' +
     result.output_tokens + ' Token · ' + Math.round(result.elapsed_ms) + ' ms';
+  const historyStatus = {
+    used: "已使用历史摘要",
+    trimmed: "已使用缩减后的历史摘要",
+    topic_changed: "当前问题已点名其他符号，按独立问题回答",
+    omitted: "未加入历史摘要，已使用本次检索的源码证据",
+  }[result.history_context];
+  if (historyStatus) byId("usage").textContent += " · " + historyStatus;
   for (const ref of result.references) {
     const button = document.createElement("button");
     button.textContent = '[' + ref.label + '] ' + ref.path + ':' + ref.start_line + '–' + ref.end_line;
@@ -138,7 +154,7 @@ function clearResult() {
   selectedEntry = null;
   selectedEntryId = null;
   for (const id of ["answer", "usage", "citations", "history-question"]) byId(id).textContent = "";
-  for (const id of ["evidence", "history-question", "history-delete"]) byId(id).hidden = true;
+  for (const id of ["evidence", "history-question", "history-delete", "history-followup"]) byId(id).hidden = true;
 }
 
 async function openHistory(id) {
@@ -155,6 +171,7 @@ async function openHistory(id) {
     byId("history-question").textContent = entry.question;
     byId("history-question").hidden = false;
     byId("history-delete").hidden = false;
+    byId("history-followup").hidden = false;
     showAnswer(entry, id);
     byId("result").hidden = false;
     byId("status").textContent = "";
@@ -171,6 +188,7 @@ byId("history-delete").addEventListener("click", async () => {
   byId("history-delete").disabled = true;
   try {
     await request("/api/history/" + entry.id, {method: "DELETE", headers: sessionHeaders});
+    if (followupEntryId === entry.id) setFollowup(null);
     if (selectedEntryId === entry.id) {
       ++view;
       clearResult();
@@ -185,6 +203,14 @@ byId("history-delete").addEventListener("click", async () => {
     byId("history-delete").disabled = Boolean(running);
   }
 });
+
+byId("history-followup").addEventListener("click", () => {
+  if (!selectedEntry || running || deleting) return;
+  setFollowup(selectedEntry);
+  byId("question").focus();
+});
+
+byId("followup-clear").addEventListener("click", () => setFollowup(null));
 
 byId("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -202,7 +228,7 @@ byId("ask").addEventListener("submit", async (event) => {
     const response = await request("/api/ask", {
       method: "POST", signal: running.signal,
       headers: {"X-Local-Session": session, "Content-Type": "application/json"},
-      body: JSON.stringify({question}),
+      body: JSON.stringify({question, ...(followupEntryId == null ? {} : {history_id: followupEntryId})}),
     });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
@@ -220,6 +246,7 @@ byId("ask").addEventListener("submit", async (event) => {
       }
     }
     byId("status").textContent = result.history_id === null ? "回答已生成，历史记录保存失败。" : "";
+    setFollowup(null);
     if (result.history_id != null) await loadHistory();
   } catch (error) {
     running.abort();

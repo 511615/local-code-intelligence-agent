@@ -4,7 +4,9 @@ from unittest.mock import patch
 
 import httpx
 
-from backend.answer import InferenceError, completion, final_answer, prepare_prompt
+from backend.answer import (
+    InferenceError, ask, completion, final_answer, names_another_symbol, prepare_prompt,
+)
 
 
 class AnswerTests(unittest.IsolatedAsyncioTestCase):
@@ -15,7 +17,7 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
         large = dict(path="a.py", start_line=1, end_line=1, source="long source")
         small = dict(path="b.py", start_line=1, end_line=1, source="x")
         with patch("backend.answer.tokenize", side_effect=count):
-            tokens, allowed = await prepare_prompt(None, "question", [large, small], 3)
+            tokens, allowed, _ = await prepare_prompt(None, "question", [large, small], 3)
             self.assertEqual(tokens, [1, 1, 1])
             self.assertEqual(allowed, {"E1": small})
             with self.assertRaisesRegex(ValueError, "budget"):
@@ -57,6 +59,71 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((answer, count), ("Claim [E1]", 2))
             self.assertEqual(deltas, [answer])
             self.assertIsNotNone(first)
+
+    async def test_history_context_is_dropped_when_increment_exceeds_budget(self):
+        calls = []
+
+        async def count(http, question, evidence, history=None):
+            calls.append(history)
+            return [1] * (2 + sum(len(item["source"]) for item in evidence) + (5 if history else 0))
+
+        candidate = dict(path="a.py", start_line=1, end_line=1, source="x")
+        with patch("backend.answer.tokenize", side_effect=count):
+            tokens, allowed, status = await prepare_prompt(
+                None, "question", [candidate], 10,
+                history={"question": "old", "status": "answered", "references": []},
+                history_budget=2,
+            )
+        self.assertEqual(tokens, [1, 1, 1])
+        self.assertEqual(allowed, {"E1": candidate})
+        self.assertEqual(status, "omitted")
+        self.assertIn(None, calls)
+
+    async def test_followup_merges_rankings_without_displacing_first_result(self):
+        import tomllib
+        from pathlib import Path
+
+        with Path("configs/mvp.example.toml").open("rb") as stream:
+            config = tomllib.load(stream)
+        config["retrieval"]["top_k"] = 4
+        history = {"question": "old", "references": [{"path": "a.py", "name": "Class.run"}]}
+        ordinary = dict.fromkeys(("A", "B", "C", "D"), "retrieval")
+        supplemental = dict.fromkeys(("B", "E", "C", "F"), "retrieval")
+        trace = {}
+        with (patch("backend.answer.collect_evidence", side_effect=[("v", ordinary), ("v", supplemental)]) as search,
+              patch("backend.answer.read_evidence", side_effect=lambda _, evidence_id: {"id": evidence_id}),
+              patch("backend.answer.answer_candidates", return_value={"prompt_evidence_ids": []}) as answer):
+            await ask("db", "follow up", config, "v", trace=trace, history=history)
+        self.assertEqual(search.call_args.args[1], "follow up a.Class.run")
+        self.assertEqual(search.call_args.args[4], "v")
+        self.assertEqual([row["id"] for row in answer.call_args.args[1]], ["A", "B", "E", "C"])
+        self.assertEqual(trace["candidates"][2], {"id": "E", "source": "history_retrieval"})
+
+    def test_explicit_topic_switch_requires_a_verified_new_symbol(self):
+        previous = [{"path": "schema.py", "name": "Schema.loads"}]
+        candidates = [*previous, {"path": "validate.py", "name": "Regexp"}]
+        self.assertTrue(names_another_symbol("What does marshmallow.validate.Regexp do?", candidates, previous))
+        self.assertFalse(names_another_symbol("What does it do?", candidates, previous))
+        self.assertFalse(names_another_symbol("What does fields.Unknown do?", candidates, previous))
+        self.assertFalse(names_another_symbol("Compare schema.Schema.loads and validate.Regexp.", candidates, previous))
+
+    async def test_history_trim_preserves_order_and_total_budget(self):
+        rows = [dict(id=name, path=f"{name}.py", start_line=1, end_line=1, source="x") for name in "abc"]
+
+        async def count(http, question, evidence, history=None):
+            cost = 0 if history is None else 2 + len(history["references"])
+            return [1] * (2 + len(evidence) + cost)
+
+        with patch("backend.answer.tokenize", side_effect=count):
+            base, original, _ = await prepare_prompt(None, "question", rows, 8)
+            tokens, allowed, status = await prepare_prompt(
+                None, "question", rows, 8, history={"question": "old", "references": [1, 2, 3]},
+                history_budget=3,
+            )
+        self.assertEqual(status, "trimmed")
+        self.assertEqual(list(allowed.items()), list(original.items()))
+        self.assertEqual(len(tokens) - len(base), 3)
+        self.assertLessEqual(len(tokens), 8)
 
     async def test_cancelling_stream_closes_upstream_response(self):
         import asyncio

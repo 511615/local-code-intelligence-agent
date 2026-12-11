@@ -136,6 +136,81 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(client.get("/api/history/1", headers=headers).status_code, 404)
             self.assertEqual(client.get(evidence_url, headers=headers).status_code, 404)
 
+    def test_explicit_history_id_is_passed_to_model(self):
+        history = History(self.history, self.repo, self.index)
+        history.save("old question", self.result())
+        with TestClient(self.app(), base_url=self.origin) as client:
+            headers = self.headers(client)
+            captured = {}
+
+            async def answer(database, question, settings, version, *, on_delta, history=None):
+                captured["history"] = history
+                return self.result()
+
+            with patch("backend.server.ask", side_effect=answer):
+                final = json.loads(client.post("/api/ask", headers=headers,
+                                               json={"question": "follow up", "history_id": 1}).text)
+            self.assertEqual(final["type"], "result")
+            self.assertEqual(captured["history"]["question"], "old question")
+            self.assertEqual(captured["history"]["status"], "answered")
+            self.assertEqual(captured["history"]["references"], [
+                {key: self.row[key] for key in ("path", "name", "start_line", "end_line")},
+            ])
+            self.assertNotIn("answer", captured["history"])
+
+    def test_history_id_requires_enabled_and_existing_record(self):
+        with TestClient(create_app(self.repo, self.index, self.config), base_url=self.origin) as client:
+            headers = self.headers(client)
+            response = client.post("/api/ask", headers=headers,
+                                  json={"question": "follow up", "history_id": 1})
+            self.assertEqual(response.status_code, 400)
+        with TestClient(self.app(), base_url=self.origin) as client:
+            headers = self.headers(client)
+            response = client.post("/api/ask", headers=headers,
+                                  json={"question": "follow up", "history_id": 99})
+            self.assertEqual(response.status_code, 404)
+
+    def test_followup_validation_errors_release_task_lock(self):
+        history = History(self.history, self.repo, self.index)
+        entry_id = history.save("old question", self.result())
+        self.source.write_text("def count():\n    return 9\n", encoding="utf-8")
+        build_snapshot(self.repo, self.index)
+        with TestClient(self.app(), base_url=self.origin) as client:
+            headers = self.headers(client)
+            body = {"question": "follow up", "history_id": entry_id}
+            with patch("backend.server.ask") as model:
+                for invalid in (True, "1", 0):
+                    response = client.post("/api/ask", headers=headers, json={**body, "history_id": invalid})
+                    self.assertEqual(response.status_code, 422)
+                self.assertEqual(client.post("/api/ask", headers=headers, json=body).status_code, 409)
+                with patch.object(History, "detail", side_effect=sqlite3.OperationalError("busy")):
+                    self.assertEqual(client.post("/api/ask", headers=headers, json=body).status_code, 503)
+                history.delete(entry_id)
+                self.assertEqual(client.post("/api/ask", headers=headers, json=body).status_code, 404)
+                model.assert_not_called()
+            self.assertFalse(client.get("/api/status").json()["busy"])
+
+    def test_followup_can_finish_after_selected_record_is_deleted(self):
+        history = History(self.history, self.repo, self.index)
+        entry_id = history.save("old question", self.result())
+        with TestClient(self.app(), base_url=self.origin) as client:
+            headers = self.headers(client)
+
+            async def answer(database, question, settings, version, *, on_delta, history):
+                self.assertTrue(store.delete(entry_id))
+                self.assertEqual(history["question"], "old question")
+                self.assertEqual(version, self.version)
+                return {**self.result(), "history_context": "used"}
+
+            store = history
+            with patch("backend.server.ask", side_effect=answer):
+                response = client.post("/api/ask", headers=headers,
+                                       json={"question": "follow up", "history_id": entry_id})
+            final = json.loads(response.text)
+            self.assertEqual(final["history_context"], "used")
+            self.assertIsNone(history.detail(entry_id))
+            self.assertEqual(history.detail(final["history_id"])["question"], "follow up")
+
     def test_pagination_and_ids_are_not_reused(self):
         history = History(self.history, self.repo, self.index)
         for _ in range(21):

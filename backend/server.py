@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from .answer import InferenceError, ask, inference_config
+from .answer import InferenceError, ask, inference_config, summarize_history
 from .history import History
 from .read_budget import read_connection
 from .snapshot import Limits, build_snapshot, git, read_evidence
@@ -30,6 +30,24 @@ PAGE = Path(__file__).parent / "ui"
 class Question(BaseModel):
     model_config = ConfigDict(extra='forbid')
     question: str = Field(min_length=1, max_length=8192)
+    history_id: int | None = Field(default=None, strict=True, ge=1, le=2**63 - 1)
+
+
+class TaskStream(StreamingResponse):
+    def __init__(self, events, lock):
+        super().__init__(events, media_type="application/x-ndjson")
+        self.lock = lock
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with CancelScope(shield=True):
+                try:
+                    await self.body_iterator.aclose()
+                finally:
+                    if self.lock.locked():
+                        self.lock.release()
 
 
 def create_app(repository, database, config, *, history_db=None):
@@ -123,9 +141,29 @@ def create_app(repository, database, config, *, history_db=None):
     async def question(body: Question):
         if task_lock.locked():
             raise HTTPException(409, "Another task is running")
-        current = snapshot()
-        if current is None:
-            raise HTTPException(409, "Import the repository first")
+        await task_lock.acquire()
+        try:
+            current = snapshot()
+            if current is None:
+                raise HTTPException(409, "Import the repository first")
+            version = current["version"]
+            history_context = None
+            if body.history_id is not None:
+                if history is None:
+                    raise HTTPException(400, "问答历史未启用，请取消追问来源后重新提交。")
+                try:
+                    entry = await to_thread.run_sync(history.detail, body.history_id)
+                    if entry is None:
+                        raise HTTPException(404, "所选历史记录已删除，请重新选择或取消追问来源。")
+                    if entry["version"] != version:
+                        raise HTTPException(409, "所选问答来自旧快照，请选择当前快照的记录或取消追问来源。")
+                    history_context = await to_thread.run_sync(summarize_history, database, version, entry)
+                except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+                    raise HTTPException(503, "暂时无法读取历史记录，请重试。") from error
+
+        except BaseException:
+            task_lock.release()
+            raise
 
         async def stream():
             queue = asyncio.Queue(maxsize=1)
@@ -134,31 +172,29 @@ def create_app(repository, database, config, *, history_db=None):
                 await queue.put({"type": "delta", "text": text})
 
             async def run():
-                if task_lock.locked():
-                    await queue.put({"type": "error", "message": "Another task is running"})
-                    return
-                async with task_lock:
-                    try:
-                        result = await ask(database, body.question, config, current["version"],
-                                           on_delta=on_delta)
-                        if history is not None:
-                            try:
-                                result["history_id"] = await to_thread.run_sync(history.save, body.question, result)
-                            except (OSError, sqlite3.Error):
-                                logging.getLogger(__name__).warning("Could not persist answer history")
-                                result["history_id"] = None
-                        for item in result["references"]:
-                            key = secrets.token_urlsafe()
-                            citations[key] = item["id"], item["version"]
-                            item["link"] = key
-                            if len(citations) > 1024:
-                                citations.popitem(last=False)
-                        await queue.put({"type": "result", **result})
-                    except (InferenceError, OSError, ValueError, ImportError, sqlite3.Error) as error:
-                        await queue.put({"type": "error", "message": str(error)})
-                    except Exception:
-                        logging.getLogger(__name__).exception("Question failed")
-                        await queue.put({"type": "error", "message": "Question processing failed"})
+                try:
+                    ask_options = {"on_delta": on_delta}
+                    if history_context is not None:
+                        ask_options["history"] = history_context
+                    result = await ask(database, body.question, config, version, **ask_options)
+                    if history is not None:
+                        try:
+                            result["history_id"] = await to_thread.run_sync(history.save, body.question, result)
+                        except (OSError, sqlite3.Error):
+                            logging.getLogger(__name__).warning("Could not persist answer history")
+                            result["history_id"] = None
+                    for item in result["references"]:
+                        key = secrets.token_urlsafe()
+                        citations[key] = item["id"], item["version"]
+                        item["link"] = key
+                        if len(citations) > 1024:
+                            citations.popitem(last=False)
+                    await queue.put({"type": "result", **result})
+                except (InferenceError, OSError, ValueError, ImportError, sqlite3.Error) as error:
+                    await queue.put({"type": "error", "message": str(error)})
+                except Exception:
+                    logging.getLogger(__name__).exception("Question failed")
+                    await queue.put({"type": "error", "message": "Question processing failed"})
 
             task = asyncio.create_task(run())
             try:
@@ -172,7 +208,7 @@ def create_app(repository, database, config, *, history_db=None):
                 with CancelScope(shield=True), suppress(asyncio.CancelledError):
                     await task
 
-        return StreamingResponse(stream(), media_type="application/x-ndjson")
+        return TaskStream(stream(), task_lock)
 
     @app.get("/api/evidence/{key}")
     async def evidence(key: str):

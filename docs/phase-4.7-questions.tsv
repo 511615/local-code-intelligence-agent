@@ -1,0 +1,13 @@
+id	group	seed	followup	expected	source
+01	reference	What does validate.Range check for numeric input?	How does it treat a value exactly at the lower bound when min_inclusive is false?	It rejects the boundary value with ValidationError.	validate.py:Range.__call__
+02	reference	What does validate.Length check?	When its equal option is set, what happens if the length matches?	It returns the original value immediately.	validate.py:Length.__call__
+03	reference	What does validate.Regexp check?	Does it search anywhere or require a match at the beginning?	It requires a match at the beginning and uses regex.match.	validate.py:Regexp.__call__
+04	reference	What does marshmallow.utils.set_value do with a dotted key?	What happens if the first component already points to a scalar?	It raises ValueError instead of traversing the scalar.	utils.py:set_value
+05	cross	Which decoding operation starts Schema.loads?	After decoding, what method does it delegate to and what three options does it pass through?	It calls self.load with many, partial and unknown.	schema.py:Schema.loads
+06	cross	Where does Field.get_value delegate when no custom accessor is given?	What lookup does that default helper try before attribute access on a subscriptable object?	It tries obj[key] first, then falls back to getattr on the supported exceptions.	fields.py:Field.get_value; utils.py:_get_value_for_key
+07	cross	What happens when the callback inside Schema._run_validator raises ValidationError?	In the error store reached by that handler, what wrapping is done when index is provided?	It wraps the messages in a dictionary keyed by the index.	schema.py:Schema._run_validator; error_store.py:ErrorStore.store_error
+08	switch	What is validate.Length used for?	What does validate.Equal return when the value equals the configured comparable?	It returns the input value.	validate.py:Equal.__call__
+09	switch	What does Schema.loads deserialize?	Does validate.Regexp raise ValidationError if regex.match returns None?	Yes.	validate.py:Regexp.__call__
+10	switch	What does marshmallow.utils.set_value do?	What does validate.Range return when the numeric value passes both bounds?	It returns the original input value.	validate.py:Range.__call__
+11	insufficient	What does validate.Range check?	How many times did this validator reject data in the Arbor-54 deployment on June 18, 2025?	INSUFFICIENT	-
+12	insufficient	Which decoding operation starts Schema.loads?	What exact total duration did those decoding calls take in the Clover-91 production service yesterday?	INSUFFICIENT	-
