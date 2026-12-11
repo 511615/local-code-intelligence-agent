@@ -1,4 +1,4 @@
-"""Run the frozen Phase 4.2 comparison with a dedicated local CUDA server."""
+"""Run frozen Phase 4.2 questions with a dedicated local CUDA server."""
 
 import argparse
 import asyncio
@@ -93,9 +93,14 @@ async def run_pairs(args, config, version):
     rows = []
     for number, question in enumerate(questions):
         runs = {}
-        order = ("A3", "A4") if number % 2 == 0 else ("A4", "A3")
+        if args.default_baseline:
+            order = ("default",)
+        else:
+            order = ("A3", "A4") if number % 2 == 0 else ("A4", "A3")
         for arm in order:
-            settings = {**config, "features": {**config.get("features", {}), "call_evidence": arm == "A4"}}
+            settings = config
+            if arm != "default":
+                settings = {**config, "features": {**config.get("features", {}), "call_evidence": arm == "A4"}}
             trace = {}
             fragments = []
 
@@ -126,13 +131,16 @@ def main():
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("configs/mvp.example.toml"))
+    parser.add_argument("--default-baseline", action="store_true",
+                        help="Run one pass with the configured retrieval strategy and call-evidence setting")
     args = parser.parse_args()
     for path, expected in FIXTURES.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
     with args.config.open("rb") as stream:
         config = tomllib.load(stream)
-    config["retrieval"]["strategy"] = "hybrid"
+    if not args.default_baseline:
+        config["retrieval"]["strategy"] = "hybrid"
     inference = config["inference"]
     if (inference["context_tokens"], inference["max_input_tokens"], inference["max_output_tokens"],
             inference["parallel"]) != (4096, 3072, 512, 1):
@@ -174,6 +182,8 @@ def main():
     settings = {"retrieval": config["retrieval"], "inference": {
         field: value for field, value in inference.items() if field != "base_url"
     }}
+    if args.default_baseline:
+        settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,
               "fixture_sha256": {path.name: value for path, value in FIXTURES.items()},
               "model_sha256": model_hash, "runtime": runtime, "runtime_sha256": sha256(args.server),

@@ -128,6 +128,33 @@ $db = './artifacts/phase4/holdout-index.sqlite'
 
 保留向量检索为默认，`features.call_evidence` 继续通过显式配置试用。本轮对照只比较两种混合检索设置，调用图在所选的 Marshmallow 样本中补齐了部分引用，跨文件正确答案增加 1 道。4.3 的增量重建、向量复用及本机验收见 [Phase 4.3](phase-4.3.md)。多步任务、历史状态与完整计量仍待验收。
 
+## 4.2 默认向量检索复测
+
+2026-12-12 使用冻结的 12 道题单独复跑默认配置，检索为向量、`top_k=10`，调用关系增强关闭，输入上限 3072 Token。沿用上节的本机 Qwen2.5-Coder-7B-Instruct Q4_K_M 与 llama.cpp b12644，并请求服务使用 CUDA0。本次日志未记录 GPU 层卸载数，GPU 实际卸载状态未验证。`--default-baseline` 保留配置文件指定的检索方式和调用关系开关，不强制切换到 A3/A4 对照的混合检索。逐题原始记录在本机 `artifacts/phase4/default-qa-rerun-20261212.json`，不会提交源代码仓库。
+
+按冻结答案逐项核对，默认配置完整回答正确 6/12，其中包含 2/2 道证据不足题的正确拒答。其余 6 题至少漏答一项要求。其中 01、02、03、04、05、06 题的必需源码未进入前 10 条候选。07、08 题检索到的测试代码含有期望值，但没有检索到解释实现机制的源码。09、10 题答案与源码一致。位置核验覆盖全部实际返回引用，但引用可回读不等于引用足以支撑答案。
+
+| 指标 | 默认向量配置 |
+|---|---:|
+| 完整正确，含正确拒答 | 6/12 |
+| 完整回答且引用充分支持 | 3/10 |
+| 证据不足题正确拒答 | 2/2 |
+| 必需源码未进前 10 条候选 | 6/12 |
+| 测试证据命中、实现证据缺失 | 2/12 |
+| 引用位置可回读 | 15/15 |
+| 输入 Token 中位数 | 3008 |
+| 首 Token 耗时中位数 | 1.74 秒 |
+| 端到端耗时中位数 | 3.25 秒 |
+
+严格按完整答案得分时正确率为 6/12。6/12 的检索漏项和 2/12 的实现解释证据缺口说明下一步应先改善检索到多条关键证据的能力。输入 Token 中位数已接近 3072 上限。下一轮分别统计“正确证据进入候选”和“正确证据最终入模”，再试小范围的候选扩展及符号补充，并以这 12 题作开发回归。所有策略定稿后，重新冻结独立留出题再作最终验收。
+
+```powershell
+$python = './.venv311/Scripts/python.exe'
+$engine = 'D:/local-code-intelligence-agent'
+$db = './artifacts/phase4/holdout-index.sqlite'
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/default-qa-run.json --default-baseline --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
