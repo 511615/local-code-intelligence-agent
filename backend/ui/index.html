@@ -26,11 +26,19 @@
     </div>
   </form>
   <p id="status" role="status"></p>
+  <section id="history" hidden>
+    <h2>问答历史</h2>
+    <p id="history-status" role="status"></p>
+    <ul id="history-list"></ul>
+    <button id="history-more" type="button" hidden>加载更早记录</button>
+  </section>
   <section id="result" hidden>
     <h2>回答</h2>
+    <p id="history-question" hidden></p>
     <div id="answer"></div>
     <p id="usage"></p>
     <div class="citations" id="citations"></div>
+    <button id="history-delete" type="button" hidden>删除这条历史记录</button>
     <section id="evidence" tabindex="-1" hidden>
       <h2 id="location">源码</h2>
       <pre id="source"></pre>

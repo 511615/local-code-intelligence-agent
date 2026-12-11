@@ -15,6 +15,7 @@
 | [Phase 4 调用关系与只读分析](docs/phase-4.md) | 调用查询命令、历史快照兼容与 A3/A4 评测规格 |
 | [Phase 4.3 增量索引与向量复用](docs/phase-4.3.md) | 缓存规则、兼容边界和本机验收 |
 | [Phase 4.5 可恢复的调用链解释](docs/phase-4.5.md) | `analyze` 命令、任务恢复规则和验收 |
+| [Phase 4.6 网页问答历史](docs/phase-4.6.md) | 按需保存、历史引用和删除 |
 | [开发流程](docs/development-workflow.md) | 任务契约、分支、测试、发布 |
 | [MVP 验收与评测](docs/acceptance.md) | 样本协议、量化标准、用户验收 |
 | [配置](configs/mvp.example.toml) · [配置约定](configs/README.md) | Windows 4K 候选参数与配置加载契约 |
@@ -24,6 +25,8 @@
 调用链示例为 `python -m backend trace ./data/index.sqlite --path src/pkg/service.py --symbol handle --depth 3 --limit 100`。深度默认 2，最多 8 层；输出最多 500 条调用边。完整参数与证据字段见 [Phase 4](docs/phase-4.md#44-有界调用链)。
 
 启动本地模型服务后，使用 `python -m backend analyze ./data/index.sqlite ./data/tasks/example.sqlite --path src/pkg/service.py --symbol handle --question "它调用了什么？"`。中断后执行 `python -m backend analyze ./data/index.sqlite ./data/tasks/example.sqlite --resume`，继续使用最初记录的快照。
+
+启动网页时添加 `--history-db ./data/history.sqlite` 可在本机保存并回看已完成问答。历史引用使用原快照。
 
 下一工作包见开发计划，实际结果见进度记录。索引与检索使用配置模板。检索依赖锁见 requirements-retrieval.txt。
 
