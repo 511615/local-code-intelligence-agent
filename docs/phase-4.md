@@ -359,6 +359,14 @@ $db = './artifacts/phase4/holdout-index-v6-final-20261212.sqlite'
 
 逐题标准答案和源码位置见 [`phase-4-acceptance-20261213.tsv`](phase-4-acceptance-20261213.tsv) 与 [`phase-4-acceptance-20261213-sources.json`](phase-4-acceptance-20261213-sources.json)。原始运行报告写入本机忽略目录 `artifacts/phase4/acceptance-run-20261213.json`。
 
+### 2026-12-13 独立验收结果
+
+首次运行使用上节冻结的题集和设置。完整正确 **6/20（30%）**，未达到 16/20 的门槛。单文件题答全 1/12，跨文件题答全 1/4，4 道证据不足题正确拒答 4/4。16 道可回答题中只有 2 道答全。19 条已返回引用均能按快照、路径和行号回读（19/19）；第 15 题回答没有引用，按评测结果作为证据不足处理。
+
+第 11、14、15 题有关键源码没有进入候选，第 08、09 题的定义在候选中但没有进入最终提示。第 04 题的必要证据已经进提示，模型仍拒答；第 03、05、07、10、12、13 题也有相关代码但答案漏要点或有错误。这轮同时暴露出召回、输入预算选择和答案覆盖问题，不能靠扩大候选或单独增加提示词解决。
+
+输入 Token 中位数为 2,946.5，端到端中位数为 2.947 秒。GPU 请求指定 CUDA0 与 99 层卸载，但日志没有实际卸载层数，故 GPU 卸载状态未验证。逐题人工判分和候选/入模证据诊断见 [本轮评分记录](phase-4-acceptance-20261213-score.md)。本题集已公开，不再用于后续调参或验收。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
