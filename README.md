@@ -11,6 +11,7 @@
 | [Phase 0 验证手册](docs/phase-0.md) | Windows 推理验证矩阵与通过条件 |
 | [Phase 1 索引与证据](docs/phase-1.md) | 工作树快照、CLI 命令与验证 |
 | [Phase 2 检索与评测](docs/phase-2.md) | BM25、向量、RRF 混合检索及 RepoQA 复跑 |
+| [RAG 公开基准目标](docs/benchmark-goal.md) | RepoQA Python 检索留出评测与 CoReQA 同模型配对目标 |
 | [Phase 3 本地问答与验收](docs/phase-3.md) | 启动命令、源码引用及 20 题验收 |
 | [Phase 4 调用关系与只读分析](docs/phase-4.md) | 调用查询命令、历史快照兼容与 A3/A4 评测规格 |
 | [Phase 4.3 增量索引与向量复用](docs/phase-4.3.md) | 缓存规则、兼容边界和本机验收 |

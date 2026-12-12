@@ -70,3 +70,17 @@ Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型
 - 实测关闭网络与代理继承、容器文件只读、一次性副本只读挂载、宿主合成凭据和路径不可见、CPU 0.5 核、内存 128 MiB 且禁用交换、PID 32、`/tmp` 和 `/dev/shm` 各 16 MiB。资源超限分别触发 CPU 节流、cgroup OOM、进程创建失败及 tmpfs 写入失败。
 - 12 秒容器超时及显式强制取消均已清理主进程与子进程。`--log-driver=none` 不在容器主机端保存日志，但前台 stdout 仍到调用方。将由后续运行入口实施 stdout/stderr 字节限制。`max-size` 参数未作为硬界限使用。
 - 真实仓库测试命令、项目测试依赖的 Linux 安装、产品 API/CLI 调用适配器和网页审批尚未验收。详细结果及容器参数见 [Phase 5.0](docs/phase-5.0.md)。
+
+## 2026-12-13 公开 RAG 基准目标
+
+- 当前首要量化目标改为公开基准，不再把自建 20 题的 16/20 当作 RAG 优化目标。第一阶段使用已固定哈希的 RepoQA Python 100 题做检索评测，其中 Black 和 Marshmallow 的 20 题已经用于项目开发，另外 80 题先作为本项目留出基线。
+- RepoQA 官方任务和项目当前实现的检索召回不是同一分数协议。项目的 Recall@K/MRR 可用于检索阶段，但不能和论文的端到端答案分数直接比较。CoReQA 更符合仓库级问答目标，其论文指出任务需结合检索与回答生成，并用 LLM-as-a-judge 从多个维度评分。
+- RepoSearch-R1 论文在摘要中报告相对无检索方法的答案完整度提升，但其方法包含 MCTS、强化学习和训练阶段，模型及筛题协议也不同。只作为外部研究背景，不把其增益定为本地 7B RAG 的验收门槛。
+- 一手来源：RepoQA 任务入口 https://github.com/evalplus/repoqa ，CoReQA 论文 https://arxiv.org/abs/2501.03447 ，RepoSearch-R1 论文 https://arxiv.org/abs/2510.26287 。
+
+
+### RepoQA 官方评分协议核对
+
+- RepoQA Search Needle Function 的官方题集以自然语言描述要求从代码上下文找目标函数。默认单题门槛是 BLEU method 4 相似度 0.8，同时目标函数需比其他候选函数更相似。0.8 是单题源码相似度门槛，不是整套题 80% 通过率。官方基准原始上下文配置为约 16K 代码 token。
+- 本项目 RepoQA Python 检索 Recall@K/MRR 是定位证据的诊断指标，不能与官方 BLEU 通过率或论文模型分数直接比较。下一阶段需调用官方评分器，控制同一 Qwen 模型和输入预算，对照直接长上下文与项目 RAG。
+- 主来源 https://evalplus.github.io/repoqa.html ，论文 https://openreview.net/forum?id=hK9YSrFuGf 。CoReQA 的数据与评分器可复现性尚待核实，暂不作为确定的首个端到端验收集。

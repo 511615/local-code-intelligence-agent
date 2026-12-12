@@ -70,3 +70,31 @@ $python = './.venv311/Scripts/python.exe'
 ```
 
 本机原始报告为 `artifacts/phase2/repoqa-rerank-20261211-235206.json`，候选深度诊断为 `artifacts/phase2/repoqa-diagnostic-20261211-234124.json`。
+
+## RepoQA Python 全量检索基线
+
+公开 RAG 基准的首阶段目标见 [RAG 公开基准目标](benchmark-goal.md)。当前脚本保留两仓库开发用 pilot，并增加全部 10 个 Python 仓库、100 道题的运行范围。Black 与 Marshmallow 共 20 道题已用于既有开发实验，另外 8 个仓库的 80 道题单独报告为本项目首次留出结果。该数据集公开可得，因此“留出”表示本项目此前未用于调参，不代表数据对社区保密。
+
+在全量 Python 运行中，脚本仍对 BM25、向量和 RRF 使用同一目标片段映射与 top_k=10，并逐题保存首个相关结果排名。报告增加范围标识和逐仓库汇总。RepoQA 有两个目标文件超过产品默认 256 KB 单文件索引限制，因此评测入口使用 600 KB 上限以保留完整 100 题，并在 JSON 报告中记录。该覆盖范围只用于基准实验，不等同于产品默认索引配置。项目 Recall@K/MRR 衡量函数证据检索，不与 RepoQA 官方完整任务或论文中的 BLEU、生成质量分数直接比较。
+
+```powershell
+& $python -m scripts.evaluate_retrieval ./artifacts/repoqa-range.gz ./artifacts/phase2/repoqa-python-full-20261213.json --scope python-full
+```
+
+
+### 2026-12-13 首次全量结果
+
+评测用固定 RepoQA 发布包 SHA-256 `c050a2ad90a7df89d9dc1f1c3b3b20683edd20a56293b35fcaae43dec115d681`。10 个 Python 仓库、100 道题全部完成。模型编码器为 BGE small EN v1.5，CPU 编码，top_k=10。冷建索引与向量约 35 分 38 秒；下表查询延迟为索引热启动后的中位数。
+
+| 范围 | 策略 | 题数 | Recall@1 | Recall@5 | Recall@10 | MRR@10 | 查询延迟中位数 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 开发集 | BM25 | 20 | 15% | 40% | 40% | 0.254 | 7.6 ms |
+| 开发集 | 向量 | 20 | 40% | 50% | 60% | 0.447 | 32.4 ms |
+| 开发集 | RRF | 20 | 20% | 45% | 50% | 0.333 | 42.0 ms |
+| 留出集 | BM25 | 80 | 7.5% | 25% | 25% | 0.137 | 15.8 ms |
+| 留出集 | 向量 | 80 | 46.3% | 76.3% | 80% | 0.575 | 31.2 ms |
+| 留出集 | RRF | 80 | 23.8% | 42.5% | 60% | 0.332 | 48.7 ms |
+
+这是本项目在 RepoQA 上的函数证据检索成绩。向量在留出集上高于同一脚本的 BM25 和 RRF 对照。它不是 RepoQA 官方 LLM 生成分数，也不能说明最终问答正确率。逐题数据和运行配置在本机忽略目录 `artifacts/phase2/repoqa-python-full-20261213.json`。
+
+后续调参只用 20 题开发集，80 题作为冻结复验。下一阶段实现 RepoQA 官方函数评分器，并以同一 Qwen 模型、相同输入预算对照直接长上下文和项目 RAG。RepoQA 官方标准与本项目最终目标的关系见 [RAG 公开基准目标](benchmark-goal.md)。
