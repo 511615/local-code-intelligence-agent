@@ -231,6 +231,23 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 复用上一节的索引和运行参数。报告位于本机忽略目录 `artifacts/phase4/dev-cross-file-comparison.json`。
 
+### 逐项答题提示词对照
+
+沿用跨文件实现补证实验的向量检索、调用关系和跨文件候选。两组交替运行，共 40 次本地推理。候选上限为 10，输入输出预算为 3072/512 Token。新版系统提示要求逐项答题、写出有源码支持的具体名称和值，并在对应结论后标注出处。20 道题的候选和实际入模证据 ID 顺序在两组间逐题相同。基线原始回答与上轮跨文件组逐题一致。
+
+| 提示词 | 完整正确 | 正确拒答 | 引用位置可核对 | 输入 Token 中位数 | 端到端中位数 |
+|---|---:|---:|---:|---:|---:|
+| 原版 | 13/20 | 4/4 | 32/32 | 2676.5 | 2.84 秒 |
+| 逐项回答 | 15/20 | 4/4 | 31/31 | 2687.5 | 2.99 秒 |
+
+按冻结答案逐题人工核对，新版答全了第 12、15、16 题，分别说清了子类检查失败时的处理、有错误时才抛出异常，以及注册模块和两个注册键。第 03 题退步，回答只列出 `classname` 和 `fullpath` 两个变量名，未解释完整路径的组成。第 06 题补答了返回列表，仍未说明按输入顺序。第 04 题仍漏异常提示里的完整模块路径，第 14 题仍缺调用方引用。新版的未完整答对题号为 01、03、04、06、13。位置检查核对引用的快照、文件和行号。GPU 实际卸载层数未从日志确认。
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-prompt-comparison.json --compare-prompt --top-k 10 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+复用开发题检索对照的索引和运行参数。新版提示词通过评测开关启用。原始报告保存在本机忽略目录。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)

@@ -1,5 +1,6 @@
 """Local question answering over a fixed evidence snapshot."""
 import asyncio
+from functools import partial
 from itertools import zip_longest
 import json
 import os
@@ -31,7 +32,7 @@ class TransientInferenceError(InferenceError):
     pass
 
 
-async def tokenize(http, question, evidence, history=None):
+async def tokenize(http, question, evidence, history=None, *, system=SYSTEM):
     payload = {"question": question, "evidence": evidence}
     if history is not None:
         payload["history"] = history
@@ -46,7 +47,7 @@ async def tokenize(http, question, evidence, history=None):
         "If the code cannot answer the question, reply only INSUFFICIENT."
     )
     response = await http.post("/apply-template", json={"messages": [
-        {"role": "system", "content": SYSTEM}, {"role": "user", "content": data},
+        {"role": "system", "content": system}, {"role": "user", "content": data},
     ]})
     response.raise_for_status()
     response = await http.post("/tokenize", json={
@@ -59,10 +60,12 @@ async def tokenize(http, question, evidence, history=None):
     return tokens
 
 
-async def prepare_prompt(http, question, candidates, budget, history=None, history_budget=256, *, history_fallbacks=None):
+async def prepare_prompt(http, question, candidates, budget, history=None, history_budget=256, *,
+                         history_fallbacks=None, system=None):
+    encode = tokenize if system is None else partial(tokenize, system=system)
     evidence = {}
     context = []
-    tokens = await tokenize(http, question, context)
+    tokens = await encode(http, question, context)
     if len(tokens) > budget:
         raise ValueError("Question exceeds input token budget")
     for row in candidates:
@@ -72,7 +75,7 @@ async def prepare_prompt(http, question, candidates, budget, history=None, histo
         item = {"label": label, **{key: row[key] for key in (
             "path", "start_line", "end_line", "source",
         )}}
-        proposed = await tokenize(http, question, [*context, item])
+        proposed = await encode(http, question, [*context, item])
         if len(proposed) <= budget:
             context.append(item)
             evidence[label] = row
@@ -84,7 +87,7 @@ async def prepare_prompt(http, question, candidates, budget, history=None, histo
             concise["references"] = concise["references"][:1]
         fallbacks = [concise] if history_fallbacks is None else history_fallbacks
         for index, summary in enumerate([history, *fallbacks]):
-            proposed = await tokenize(http, question, context, summary)
+            proposed = await encode(http, question, context, summary)
             if len(proposed) <= min(budget, len(tokens) + history_budget):
                 tokens, history_status = proposed, "trimmed" if index else "used"
                 break
@@ -281,7 +284,7 @@ def validate_question(question):
 
 
 async def answer_candidates(question, candidates, version, limits, *, on_delta=None,
-                            history=None, history_fallbacks=None):
+                            history=None, history_fallbacks=None, system=None):
     """Generate from ordered, already selected evidence without performing retrieval."""
     start = perf_counter()
     base_url, timeout, input_budget, output_budget = limits
@@ -297,7 +300,7 @@ async def answer_candidates(question, candidates, version, limits, *, on_delta=N
                 ) as http:
                     tokens, evidence, history_status = await prepare_prompt(
                         http, question, candidates, input_budget, history=history,
-                        history_fallbacks=history_fallbacks,
+                        history_fallbacks=history_fallbacks, system=system,
                     )
                     if evidence:
                         output, output_count, first = await completion(
