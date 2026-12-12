@@ -1,6 +1,7 @@
 """Run frozen Phase 4.2 questions with a dedicated local CUDA server."""
 
 import argparse
+import ast
 import asyncio
 from collections import Counter
 from contextlib import closing
@@ -161,20 +162,87 @@ def cross_file_candidates(database, version, rows):
     return selected
 
 
-async def ask_with_cross_file_candidates(database, question, config, version, capture, trace, *, system=None):
+def imported_symbol_candidates(database, version, rows):
+    imports = []
+    source_paths = {row["path"] for row in rows if row["path"].startswith("src/")}
+    metadata = read_evidence(database, version=version)
+    for item in metadata:
+        if item["path"] not in source_paths or item["name"] is not None:
+            continue
+        source = read_evidence(database, evidence_id=item["id"])["source"]
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if not isinstance(node, ast.ImportFrom) or not node.module or node.level:
+                continue
+            for alias in node.names:
+                if alias.name != "*":
+                    imports.append((node.module, alias.name))
+
+    selected = []
+    seen = {row["id"] for row in rows}
+    for module, symbol in dict.fromkeys(imports):
+        expected_path = module.replace(".", "/") + ".py"
+        module_rows = [item for item in metadata if item["path"].endswith(expected_path)]
+        module_paths = {item["path"] for item in module_rows}
+        if len(module_paths) != 1:
+            continue
+        module_path = module_paths.pop()
+        definitions = set()
+        for item in module_rows:
+            source = read_evidence(database, evidence_id=item["id"])["source"]
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                continue
+            for node in tree.body:
+                defines_symbol = (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    and node.name == symbol
+                    or isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name) and target.id == symbol for target in node.targets)
+                    or isinstance(node, ast.AnnAssign)
+                    and isinstance(node.target, ast.Name) and node.target.id == symbol
+                )
+                if defines_symbol:
+                    definitions.add(item["start_line"] + node.lineno - 1)
+        if len(definitions) != 1:
+            continue
+        definition_line = definitions.pop()
+        matches = [item for item in module_rows
+                   if item["start_line"] <= definition_line <= item["end_line"]]
+        match = min(matches, key=lambda item: item["end_line"] - item["start_line"], default=None)
+        if match is not None and match["id"] not in seen:
+            selected.append(read_evidence(database, evidence_id=match["id"]))
+            seen.add(match["id"])
+        if len(selected) == 2:
+            break
+    return selected
+
+async def ask_with_cross_file_candidates(database, question, config, version, capture, trace, *,
+                                         system=None, expand_imports=False):
     started = perf_counter()
     retrieval = Settings(**config["retrieval"])
+    model_dir = Path(config["project"]["data_dir"]) / "bge"
     _, ranked = await asyncio.to_thread(
-        collect_evidence, database, question, retrieval, Path(config["project"]["data_dir"]) / "bge",
-        version, True,
+        collect_evidence, database, question, retrieval, model_dir, version, True,
     )
     rows = [read_evidence(database, evidence_id=key) for key in ranked]
     extra = cross_file_candidates(database, version, rows)
     rows = [*rows[:3], *extra, *rows[3:]][:retrieval.top_k]
+    provenance = {row["id"]: ranked.get(row["id"], "cross_file_hint") for row in rows}
+    if expand_imports:
+        imported = await asyncio.to_thread(
+            imported_symbol_candidates, database, version, rows,
+        )
+        rows = [*rows[:2], *imported, *rows[2:]]
+        provenance.update({row["id"]: "imported_symbol" for row in imported})
     result = await answer_candidates(question, rows, version, inference_config(config["inference"]),
                                      on_delta=capture, system=system)
     trace["prompt_evidence_ids"] = result.pop("prompt_evidence_ids")
-    trace["candidates"] = [{"id": row["id"], "source": ranked.get(row["id"], "cross_file_hint")}
+    trace["candidates"] = [{"id": row["id"], "source": provenance[row["id"]]}
                            for row in rows]
     result["elapsed_ms"] = (perf_counter() - started) * 1000
     return result
@@ -223,7 +291,8 @@ async def run_pairs(args, config, version, questions):
         args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict
         or args.compare_prompt_coverage or args.compare_answer_repair or args.acceptance
     )
-    development = args.compare_retrieval or args.compare_cross_file or compare_prompts
+    development = (args.compare_retrieval or args.compare_cross_file or compare_prompts
+                   or args.compare_import_expansion)
     # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
     rows = []
@@ -237,6 +306,8 @@ async def run_pairs(args, config, version, questions):
             order = ("vector", "hybrid") if args.compare_retrieval else ("A3", "A4")
             if args.compare_cross_file:
                 order = ("vector", "cross_file")
+            if args.compare_import_expansion:
+                order = ("base", "import_expansion")
             if args.compare_prompt:
                 order = ("baseline", "checklist")
             if args.compare_prompt_strict:
@@ -261,7 +332,12 @@ async def run_pairs(args, config, version, questions):
             async def capture(text):
                 fragments.append(text)
 
-            if arm == "repair":
+            if arm in ("base", "import_expansion"):
+                result = await ask_with_cross_file_candidates(
+                    args.database, question["question"], settings, version, capture, trace,
+                    system=CHECKLIST_SYSTEM, expand_imports=arm == "import_expansion",
+                )
+            elif arm == "repair":
                 result = await ask_with_answer_repair(
                     args.database, question["question"], settings, version, capture, trace,
                 )
@@ -312,6 +388,8 @@ def main():
                       help="Compare checklist and question-coverage prompts on development questions")
     mode.add_argument("--compare-answer-repair", action="store_true",
                       help="Compare one answer pass with a draft-check-and-repair pass on development questions")
+    mode.add_argument("--compare-import-expansion", action="store_true",
+                      help="Compare retrieval with supplemental explicitly imported symbol definitions")
     mode.add_argument("--compare-prompt-details", action="store_true",
                       help="Compare checklist and detail prompts with cross-file hints on development questions")
     mode.add_argument("--compare-prompt", action="store_true",
@@ -337,7 +415,7 @@ def main():
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
     cross_file = (args.compare_cross_file or args.compare_prompt or args.compare_prompt_details
                   or args.compare_prompt_strict or args.compare_prompt_coverage
-                  or args.compare_answer_repair or args.acceptance)
+                  or args.compare_answer_repair or args.compare_import_expansion or args.acceptance)
     development = args.compare_retrieval or cross_file
     question_file = ACCEPTANCE_QUESTIONS if args.acceptance else (
         DEVELOPMENT_QUESTIONS if development else QUESTIONS
@@ -423,6 +501,8 @@ def main():
     if args.compare_answer_repair:
         settings["answer_repair_system"] = REVIEW_SYSTEM
         settings["answer_repair_passes"] = 2
+    if args.compare_import_expansion:
+        settings["imported_symbol_expansion"] = {"limit": 2, "strategy": "hybrid", "require_unique_definition": True}
     if args.default_baseline or development:
         settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,

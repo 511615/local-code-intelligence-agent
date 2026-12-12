@@ -300,6 +300,27 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 逐题初稿、复核答案和计量保存在本机忽略目录 `artifacts/phase4/dev-answer-repair-20261212.json`。
 
+### 显式导入定义补证实验
+
+在评测脚本增加 `--compare-import-expansion`，只在实验组中扫描已入选源码的顶层显式导入，并尝试把导入模块中唯一可确认的符号定义补入证据。模块路径或符号定义存在歧义时跳过。本实验没有改变产品问答默认流程。
+
+在同一 v6 快照和 20 道已公开开发题上交替比较基础组与补证组。按每题全部要点人工评分，两组均为 **15/20**。第 13 题新增拿到了 `SCHEMA` 常量源码，答案补充了常量定义位置，但仍把 `field_name=None` 描述成使用 `_schema`，且没有说明 `ValidationError.normalized_messages` 对字典消息的处理，因此不计为完整正确。其余题没有改善为完整正确。两组对 4 道证据不足题均正确拒答。
+
+| 方案 | 完整正确 | 正确拒答 | 引用位置可核对 | 每题输入 Token 中位数 | 端到端中位数 |
+|---|---:|---:|---:|---:|---:|
+| 基础组 | 15/20 | 4/4 | 31/31 | 2687.5 | 2.677 秒 |
+| 显式导入补证 | 15/20 | 4/4 | 32/32 | 2748 | 2.719 秒 |
+
+补证增加了第 13 题的源码证据和一条可回读引用，没有提高完整正确率。输入 Token 中位数增加 60.5，端到端中位数增加约 42 毫秒。该方法目前只适合作为评测实验，不能据此认定 RAG 答案质量已提升。GPU 实际卸载层数未从服务日志确认。
+
+复跑命令：
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-import-expansion-verified-20261212.json --compare-import-expansion --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+逐题记录保存在本机忽略目录 `artifacts/phase4/dev-import-expansion-verified-20261212.json`。开发题已公开，不作为最终验收题。下一步应改进多要点答案的核对方式，并用先冻结的新题集复验。
+
 ### 独立验收题集首次运行
 
 新建 20 道题，12 道单文件问题、4 道跨文件问题、4 道源码无法作答的问题。覆盖中英文，按人工标准答案另存每题必需的源码位置。题目与先前 Phase 3 开发题及 Phase 4 问题的原句没有重复。题目和证据清单的 SHA-256 分别为 `f7b731235110710bb0d936c2a729b119ebeb2465ea0be1918191aa97a8a682b5` 和 `08538e07c1da766c4b5e1a20480b98833c724ddbc0068fcd77afeef377f61d7d`。评测入口在运行前校验两项哈希。
