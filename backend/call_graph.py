@@ -9,7 +9,7 @@ import sqlite3
 
 from .read_budget import read_connection
 
-RULE_VERSION = "python-calls-v4"
+RULE_VERSION = "python-calls-v6"
 MAX_CALLS = 100_000
 SCHEMA = """
 CREATE UNIQUE INDEX IF NOT EXISTS evidence_version_id ON evidence(version, id);
@@ -78,6 +78,7 @@ class Scope:
     namespace_dynamic: bool = False
     imported_namespaces: set = field(default_factory=set)
     calls: list = field(default_factory=list)
+    enclosing_function: bool = False
 
 
 class Collect(ast.NodeVisitor):
@@ -89,6 +90,7 @@ class Collect(ast.NodeVisitor):
         self.nested_expression = False
         self.postponed_annotations = False
         self.global_writes = set()
+        self.function_depth = 0
 
     def visit_Module(self, node):
         self.postponed_annotations = any(
@@ -203,12 +205,21 @@ class Collect(ast.NodeVisitor):
         for expression in expressions:
             if expression is not None:
                 self.visit(expression)
-        kind = "function" if self.scope is self.module else "nested"
+        if self.scope is self.module:
+            kind = "function"
+        elif self.scope.kind in {"class", "plain_class"}:
+            kind = "method"
+        else:
+            kind = "nested"
         parent = self.enter_definition(node, kind)
+        if kind == "method":
+            self.scope.enclosing_function = self.function_depth > 0
+        self.function_depth += 1
         for arg in parameters:
             self.bind(arg.arg, arg)
         for item in node.body:
             self.visit(item)
+        self.function_depth -= 1
         self.scope = parent
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -386,12 +397,13 @@ class CallGraph:
                 "declarations": sorted(scope.declarations),
                 "attributes": [list(item) for item in sorted(scope.attributes)],
                 "namespace_dynamic": scope.namespace_dynamic,
+                "enclosing_function": scope.enclosing_function,
                 "imported_namespaces": [list(item) for item in sorted(scope.imported_namespaces,
                                                                         key=lambda value: (value[0], value[1] or ""))],
                 "calls": [[list(span), list(expression), list(parts), nested]
                           for span, expression, parts, nested in scope.calls],
             })
-        return {"format": 1, "scopes": cached_scopes}
+        return {"format": 2, "scopes": cached_scopes}
 
     def restore_file(self, path, cached):
         def integer(value, minimum=0):
@@ -406,7 +418,7 @@ class CallGraph:
                     and integer(value[2], 1) and integer(value[3]))
 
         if (not isinstance(cached, dict) or set(cached) != {"format", "scopes"}
-                or type(cached["format"]) is not int or cached["format"] != 1
+                or type(cached["format"]) is not int or cached["format"] != 2
                 or not isinstance(cached["scopes"], list)
                 or not cached["scopes"]):
             raise ValueError("Invalid call graph cache envelope")
@@ -415,24 +427,28 @@ class CallGraph:
                 or raw_scopes[0].get("kind") != "module"
                 or raw_scopes[0].get("name") is not None):
             raise ValueError("Invalid cached module scope")
-        kinds = {"module", "function", "nested", "plain_class", "class"}
+        kinds = {"module", "function", "method", "nested", "plain_class", "class"}
         prepared = []
         call_count = 0
         for raw in raw_scopes:
             expected = {"name", "line", "evidence_line", "kind", "bindings", "declarations",
-                        "attributes", "namespace_dynamic", "imported_namespaces", "calls"}
+                        "attributes", "namespace_dynamic", "enclosing_function",
+                        "imported_namespaces", "calls"}
             if not isinstance(raw, dict) or set(raw) != expected or raw["kind"] not in kinds:
                 raise ValueError("Invalid cached call scope")
             if (raw["name"] is not None and not isinstance(raw["name"], str)):
                 raise ValueError("Invalid cached scope name")
             if raw["line"] is not None and not integer(raw["line"], 1):
                 raise ValueError("Invalid cached definition line")
-            if not integer(raw["evidence_line"], 1) or type(raw["namespace_dynamic"]) is not bool:
+            if (not integer(raw["evidence_line"], 1)
+                    or type(raw["namespace_dynamic"]) is not bool
+                    or type(raw["enclosing_function"]) is not bool):
                 raise ValueError("Invalid cached scope metadata")
             if not isinstance(raw["bindings"], dict):
                 raise ValueError("Invalid cached bindings")
             scope = Scope(len(prepared), path, raw["name"], raw["line"],
                           raw["evidence_line"], raw["kind"])
+            scope.enclosing_function = raw["enclosing_function"]
             for name, entries in raw["bindings"].items():
                 if not isinstance(name, str) or not isinstance(entries, list):
                     raise ValueError("Invalid cached binding name")
@@ -576,14 +592,20 @@ class CallGraph:
 
     def resolve(self, scope, site):
         _, expression, parts, nested_expression = site
-        if not parts or nested_expression or scope.kind not in {"module", "function", "plain_class"}:
+        if not parts or nested_expression or scope.kind not in {
+            "module", "function", "method", "plain_class",
+        }:
             return None, "unresolved", "unsupported_scope_or_expression"
         root, *suffix = parts
         if scope.namespace_dynamic:
             return None, "unresolved", "dynamic_binding"
-        if scope.kind == "function" and (root in scope.bindings or root in scope.declarations):
+        if scope.kind == "method" and scope.enclosing_function:
+            return None, "unresolved", "enclosing_function_binding"
+        if scope.kind in {"function", "method"} and (
+            root in scope.bindings or root in scope.declarations
+        ):
             return None, "unresolved", "local_binding"
-        before = expression[:2] if scope.kind != "function" else None
+        before = expression[:2] if scope.kind not in {"function", "method"} else None
         if scope.kind == "plain_class" and (root in scope.declarations or any(
             item.end <= before for name in (root, "*") for item in scope.bindings.get(name, ())
         )):
@@ -595,7 +617,11 @@ class CallGraph:
         if any(self.attribute_changed(name, root) for name in self.module_names[scope.path]):
             return None, "unresolved", "attribute_write"
         if binding.kind == "function" and not suffix:
+            if scope.kind == "method":
+                return None, "unresolved", "unsupported_method_binding"
             return binding.target, "resolved", "same_module"
+        if scope.kind == "method" and binding.kind not in {"module", "from"}:
+            return None, "unresolved", "unsupported_method_binding"
         target = self.imports_target(scope, binding, tuple(suffix))
         if not target:
             return None, "unresolved", "unsupported_qualification"

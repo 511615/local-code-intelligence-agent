@@ -66,6 +66,83 @@ class CallGraphTests(unittest.TestCase):
                 evidence = read_evidence(self.database, identity["evidence_id"])
                 self.assertEqual((evidence["version"], evidence["path"]), (version, identity["path"]))
 
+    def test_class_methods_resolve_only_explicit_module_imports(self):
+        self.write("helper.py", "def imported(): pass\n")
+        self.write("main.py", """
+            from helper import imported as from_import
+            import helper
+            def local_target(): pass
+            class Worker:
+                def run(self):
+                    from_import()
+                    helper.imported()
+                    local_target()
+                    self.imported()
+                    def nested(): from_import()
+                    nested()
+                def shadow(from_import): from_import()
+        """)
+        build_snapshot(self.root, self.database)
+        run_calls = self.calls("main.py", "Worker.run")["calls"]
+        self.assertEqual([row["status"] for row in run_calls], [
+            "resolved", "resolved", "unresolved", "unresolved", "unresolved",
+        ])
+        self.assertEqual([row["reason"] for row in run_calls[2:]], [
+            "unsupported_method_binding", "local_binding", "local_binding",
+        ])
+        self.assertEqual(self.calls("main.py", "Worker.shadow")["calls"][0]["reason"],
+                         "local_binding")
+        self.assertEqual(self.calls("main.py", "Worker.run.nested")["calls"][0]["reason"],
+                         "unsupported_scope_or_expression")
+
+    def test_class_methods_resolve_module_imports_bound_after_class_definition(self):
+        self.write("helper.py", "def imported(): pass\n")
+        self.write("main.py", """
+            class Worker:
+                def run(self):
+                    imported()
+                    helper.imported()
+
+            from helper import imported
+            import helper
+        """)
+        build_snapshot(self.root, self.database)
+        calls = self.calls("main.py", "Worker.run")["calls"]
+        self.assertEqual([row["status"] for row in calls], ["resolved", "resolved"])
+        self.assertEqual([row["callee"]["path"] for row in calls], ["helper.py", "helper.py"])
+
+    def test_nested_class_method_does_not_ignore_enclosing_function_bindings(self):
+        self.write("first.py", "def imported(): pass\n")
+        self.write("second.py", "def imported(): pass\n")
+        self.write("main.py", """
+            from first import imported
+
+            def factory():
+                from second import imported
+                class Worker:
+                    def run(self):
+                        imported()
+                return Worker
+        """)
+        build_snapshot(self.root, self.database)
+        call = self.calls("main.py", "factory.Worker.run")["calls"][0]
+        self.assertEqual((call["status"], call["reason"]),
+                         ("unresolved", "enclosing_function_binding"))
+
+    def test_unrelated_same_name_function_does_not_hide_top_level_method_call(self):
+        self.write("helper.py", "def imported(): pass\n")
+        self.write("main.py", """
+            from helper import imported
+            def Worker(): pass
+            class Worker:
+                def run(self):
+                    imported()
+        """)
+        build_snapshot(self.root, self.database)
+        call = self.calls("main.py", "Worker.run")["calls"][0]
+        self.assertEqual((call["status"], call["callee"]["path"]),
+                         ("resolved", "helper.py"))
+
     def test_bounded_trace_handles_cycles_shared_targets_and_evidence(self):
         self.write("graph.py", '''
             def shared(): pass
