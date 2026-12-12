@@ -248,6 +248,20 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 复用开发题检索对照的索引和运行参数。新版提示词通过评测开关启用。原始报告保存在本机忽略目录。
 
+### 提示词细节复测
+
+在固定开发题上比较逐项提示与要求解释含义、条件、顺序并补齐跨文件调用引用的提示。全量复测的前两种“详细提示”运行到第 8 题时输出达到 512 Token 上限，评测按设计中止且未生成完整报告；将上限改为 256 后仍发生截断。两次中断的日志保存在本机忽略目录，截断结果不计分。
+
+随后针对第 03、04、06、13、14、16 题完成 12 次同预算对照。严格版修正了第 03 题对 `classname`、`fullpath` 的回答，解释两者代表类名和模块限定路径，但第 04 题仍未引用提示信息，第 06 题未说出按顺序返回列表。第 14 题虽答对调用和异常，仍只引用定义、没引用调用方；第 16 题退化为只说用了类名键。针对跨文件引用的要求没有稳定转成引用行为，故不替换目前 15/20 的开发提示基线。
+
+复跑命令：
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-prompt-focused.json --compare-prompt-strict --question-ids 03,04,06,13,14,16 --top-k 10 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+逐题报告位于本机忽略目录。全量提示词对照时完整正确从 15/20 降至 13/20；结果和 Token 截断限制说明本轮详细提示不宜定稿。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
