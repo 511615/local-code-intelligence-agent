@@ -262,6 +262,20 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 逐题报告位于本机忽略目录。全量提示词对照时完整正确从 15/20 降至 13/20；结果和 Token 截断限制说明本轮详细提示不宜定稿。
 
+### 独立验收题集首次运行
+
+新建 20 道题，12 道单文件问题、4 道跨文件问题、4 道源码无法作答的问题。覆盖中英文，按人工标准答案另存每题必需的源码位置。题目与先前 Phase 3 开发题及 Phase 4 问题的原句没有重复。题目和证据清单的 SHA-256 分别为 `f7b731235110710bb0d936c2a729b119ebeb2465ea0be1918191aa97a8a682b5` 和 `08538e07c1da766c4b5e1a20480b98833c724ddbc0068fcd77afeef377f61d7d`。评测入口在运行前校验两项哈希。
+
+使用逐项回答提示词、向量检索、top-k 10、调用关系补证和最多两条跨文件候选，3072/512 Token 预算，共运行 20 次。人工按题目全部要点评分：答全 **7/20（35%）**，未达到建议的 80% 门槛；4 道证据不足题 **4/4 正确拒答**。模型返回 30 条源码引用，评测器对版本、路径和行号回读校验，**30/30 位置有效**。该位置校验只说明引用指向存在的源码，不能代替答案正确或证据支持评分。输入 Token 中位数为 2843.5，问答端到端中位数约 3.14 秒。GPU 实际卸载层数仍未从日志确认。
+
+本轮在提交题目与证据清单之前就执行了验收。虽然这批题与开发集问题不同且没有原句重叠，结果适合作为一次新的独立抽测，不能作为严格预冻结的最终验收结论。题目答案现已公开在仓库，不能拿它继续调参。后续先回到开发题修复答题完整性和源码召回，再另行编制一套新的验收题，并在运行前提交冻结。
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/acceptance-run-20261212.json --acceptance --top-k 10 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+完整逐题回答、候选、入模证据和回读引用保存在本机忽略目录 `artifacts/phase4/acceptance-run-20261212.json`。题目及其必需证据位置见 [`phase-4-acceptance.tsv`](phase-4-acceptance.tsv) 和 [`phase-4-acceptance-sources.json`](phase-4-acceptance-sources.json)。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)

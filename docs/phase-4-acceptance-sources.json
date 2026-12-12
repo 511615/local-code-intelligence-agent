@@ -1,0 +1,148 @@
+{
+  "01": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 46,
+      "end_line": 48
+    }
+  ],
+  "02": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 51,
+      "end_line": 53
+    }
+  ],
+  "03": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 69,
+      "end_line": 73
+    }
+  ],
+  "04": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 135,
+      "end_line": 141
+    }
+  ],
+  "05": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 145,
+      "end_line": 168
+    }
+  ],
+  "06": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 193,
+      "end_line": 207
+    }
+  ],
+  "07": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 213,
+      "end_line": 220
+    }
+  ],
+  "08": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 321,
+      "end_line": 326
+    }
+  ],
+  "09": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 332,
+      "end_line": 345
+    }
+  ],
+  "10": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 347,
+      "end_line": 359
+    }
+  ],
+  "11": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 362,
+      "end_line": 367
+    }
+  ],
+  "12": [
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 20,
+      "end_line": 23
+    },
+    {
+      "path": "src/marshmallow/utils.py",
+      "start_line": 370,
+      "end_line": 375
+    }
+  ],
+  "13": [
+    {
+      "path": "tests/test_deserialization.py",
+      "start_line": 38,
+      "end_line": 42
+    },
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 342,
+      "end_line": 366
+    }
+  ],
+  "14": [
+    {
+      "path": "tests/test_deserialization.py",
+      "start_line": 1470,
+      "end_line": 1476
+    },
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 154,
+      "end_line": 238
+    },
+    {
+      "path": "src/marshmallow/validate.py",
+      "start_line": 71,
+      "end_line": 88
+    }
+  ],
+  "15": [
+    {
+      "path": "tests/test_deserialization.py",
+      "start_line": 1413,
+      "end_line": 1423
+    },
+    {
+      "path": "src/marshmallow/validate.py",
+      "start_line": 71,
+      "end_line": 88
+    }
+  ],
+  "16": [
+    {
+      "path": "tests/test_decorators.py",
+      "start_line": 127,
+      "end_line": 153
+    },
+    {
+      "path": "src/marshmallow/schema.py",
+      "start_line": 1195,
+      "end_line": 1225
+    }
+  ],
+  "17": [],
+  "18": [],
+  "19": [],
+  "20": []
+}

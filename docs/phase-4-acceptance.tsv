@@ -1,0 +1,21 @@
+id	group	question	expected
+01	local	What does utils.is_generator return True for?	It returns True when the object is a generator function or a generator object.
+02	local	utils.is_iterable_but_not_string 如何判断对象？	对象有 __iter__ 且没有 strip，或者对象是生成器。
+03	local	What two conditions does utils.is_keyed_tuple require?	The object must be a tuple and have a _fields attribute.
+04	local	get_fixed_timezone(-90) 生成的固定时区名称和偏移分别是什么？	名称为 -0130，偏移为 -90 分钟。
+05	local	How does from_iso_datetime handle Z and numeric timezone offsets?	Z becomes datetime.timezone.utc; a numeric offset becomes a fixed-offset timezone from get_fixed_timezone.
+06	local	utils.from_timestamp 对负数时间戳和正常值分别怎么处理？	先转为 float；负数抛出 ValueError；正常值按 UTC 转为 datetime 后移除 tzinfo，返回无时区 datetime。
+07	local	What does utils.timestamp do before converting a naive datetime?	It attaches UTC as tzinfo before calling datetime.timestamp.
+08	local	callable_or_raise 对可调用和不可调用对象分别返回或抛出什么？	可调用对象原样返回；不可调用对象抛出 TypeError。
+09	local	How does utils.get_func_args treat functools.partial and bound arguments?	It inspects the underlying function for a functools.partial and does not return bound arguments such as self.
+10	local	resolve_field_instance 接收 FieldABC 子类、实例和无效对象时分别做什么？	FieldABC 子类会被实例化；已有的 FieldABC 实例原样返回；其他对象抛出 FieldInstanceResolutionError。
+11	local	What arithmetic does timedelta_to_microseconds use?	It computes (days * (24 * 3600) + seconds) * 1,000,000 + microseconds.
+12	local	validate_unknown_parameter_value 对 include、exclude、raise 之外的值怎么处理？	这些值之外的输入抛出 ValueError；include、exclude、raise 会原样返回。
+13	cross	In test_fields_allow_none_deserialize_to_none, what does the test require from every field class, and which condition in Field.deserialize returns that value?	Each field class must return None when given None with allow_none=True; Field.deserialize returns None when allow_none is true and the value is None.
+14	cross	test_field_deserialization_with_custom_error_message 中，输入 "invalid" 时会报什么错？自定义消息如何传到验证器？	抛出消息为 "Bad value." 的 ValidationError。Field 将 error_messages 中的 validator_failed 值传给 validate.And，验证失败时由 And 使用该消息。
+15	cross	In test_field_deserialization_with_user_validator_that_raises_error_with_list, what messages does schema.validate return under foo, and how does And collect that validator error?	It returns ["err1", "err2"] under foo. And catches the ValidationError and extends its message list into the collected errors.
+16	cross	In test_pass_original_single, what original value is copied into _post_load and _post_dump, and how does the schema pass original_data to the hooks?	Both outputs copy the value 24 from original_data["sentinel"]. Schema._invoke_processors passes original_data to a hook when its registered pass_original option is true.
+17	insufficient	What exact number of customer records were deleted by production job Delta-732 last Thursday?	Insufficient repository evidence.
+18	insufficient	源码能确定 Acme-19 生产服务器的管理员密码吗？	源码证据不足。
+19	insufficient	What was the exact GPU temperature during the last Atlas-88 deployment?	Insufficient repository evidence.
+20	insufficient	2026 年 12 月某线上服务的平均延迟是多少？	源码证据不足。

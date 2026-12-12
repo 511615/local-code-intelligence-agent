@@ -49,8 +49,14 @@ STRICT_SYSTEM = (
     "If evidence is insufficient, output exactly INSUFFICIENT."
 )
 
+ACCEPTANCE_QUESTIONS = Path("docs/phase-4-acceptance.tsv")
+ACCEPTANCE_SOURCES = Path("docs/phase-4-acceptance-sources.json")
 QUESTIONS = Path("docs/phase-4-holdout.tsv")
 LABELS = Path("docs/phase-4-call-labels.json")
+ACCEPTANCE_FIXTURES = {
+    ACCEPTANCE_QUESTIONS: "f7b731235110710bb0d936c2a729b119ebeb2465ea0be1918191aa97a8a682b5",
+    ACCEPTANCE_SOURCES: "08538e07c1da766c4b5e1a20480b98833c724ddbc0068fcd77afeef377f61d7d",
+}
 FIXTURES = {
     QUESTIONS: "1b878344c3104de202f7d06224cb55d80605c140fff73ca1d3c1c3efdf95e113",
     LABELS: "8f4f1e88ba25cde5eaf3ac48d20415960999c1fd5b4c2085943f8236aa17d738",
@@ -159,15 +165,19 @@ async def ask_with_cross_file_candidates(database, question, config, version, ca
 
 
 async def run_pairs(args, config, version, questions):
-    prompt_systems = {"checklist": CHECKLIST_SYSTEM, "details": DETAIL_SYSTEM, "strict": STRICT_SYSTEM}
-    compare_prompts = args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict
+    prompt_systems = {"checklist": CHECKLIST_SYSTEM, "details": DETAIL_SYSTEM,
+                      "strict": STRICT_SYSTEM, "acceptance": CHECKLIST_SYSTEM}
+    compare_prompts = (args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict
+                       or args.acceptance)
     development = args.compare_retrieval or args.compare_cross_file or compare_prompts
     # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
     rows = []
     for number, question in enumerate(questions):
         runs = {}
-        if args.default_baseline:
+        if args.acceptance:
+            order = ("acceptance",)
+        elif args.default_baseline:
             order = ("default",)
         else:
             order = ("vector", "hybrid") if args.compare_retrieval else ("A3", "A4")
@@ -232,6 +242,8 @@ def main():
                         help="Set the per-answer generation cap for development comparisons")
     parser.add_argument("--question-ids", help="Comma-separated development question IDs to run")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--acceptance", action="store_true",
+                      help="Run the frozen independent Phase 4 acceptance questions")
     mode.add_argument("--compare-prompt-strict", action="store_true",
                       help="Compare checklist and strict prompts with cross-file hints on development questions")
     mode.add_argument("--compare-prompt-details", action="store_true",
@@ -250,13 +262,19 @@ def main():
     args = parser.parse_args()
     if args.call_evidence and not args.default_baseline:
         parser.error("--call-evidence requires --default-baseline")
-    for path, expected in FIXTURES.items():
+    if args.acceptance and (args.question_ids or args.max_output_tokens != 512
+                            or args.top_k not in (None, 10)):
+        parser.error("--acceptance uses the complete frozen question set with top-k 10 and a 512-token output budget")
+    fixtures = {**FIXTURES, **(ACCEPTANCE_FIXTURES if args.acceptance else {})}
+    for path, expected in fixtures.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
     cross_file = (args.compare_cross_file or args.compare_prompt or args.compare_prompt_details
-                  or args.compare_prompt_strict)
+                  or args.compare_prompt_strict or args.acceptance)
     development = args.compare_retrieval or cross_file
-    question_file = DEVELOPMENT_QUESTIONS if development else QUESTIONS
+    question_file = ACCEPTANCE_QUESTIONS if args.acceptance else (
+        DEVELOPMENT_QUESTIONS if development else QUESTIONS
+    )
     with question_file.open(encoding="utf-8-sig", newline="") as stream:
         questions = list(csv.DictReader(stream, delimiter="\t"))
     if args.question_ids:
@@ -327,7 +345,7 @@ def main():
         settings["retrieval_arms"] = ["vector", "hybrid"]
     if cross_file:
         settings["cross_file_hints"] = {"anchors": 3, "limit": 2}
-    if args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict:
+    if args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict or args.acceptance:
         settings["checklist_system"] = CHECKLIST_SYSTEM
     if args.compare_prompt_details:
         settings["detail_system"] = DETAIL_SYSTEM
@@ -343,6 +361,8 @@ def main():
               "settings": settings, "settings_sha256": digest(settings), "call_labels": edges, "questions": rows}
     if development:
         result.update(question_file=question_file.as_posix(), questions_sha256=digest(questions))
+    if args.acceptance:
+        result["acceptance_fixture_sha256"] = {path.name: value for path, value in ACCEPTANCE_FIXTURES.items()}
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
 
