@@ -15,12 +15,15 @@ import socket
 import sqlite3
 import subprocess
 import tomllib
+from time import perf_counter
 
 import httpx
 
-from backend.answer import ask
+from backend.answer import answer_candidates, ask, collect_evidence, inference_config, qualified_symbol
 from backend.call_graph import RULE_VERSION
 from backend.embedding import BgeEncoder
+from backend.read_budget import read_connection
+from backend.retrieval import Settings
 from backend.snapshot import digest, read_evidence
 from scripts.evaluate_qa import COMMIT, MANIFEST_SHA256, MODEL_SHA256, QUESTIONS as DEVELOPMENT_QUESTIONS
 
@@ -85,6 +88,54 @@ async def wait_for_model(process, url, key):
     raise RuntimeError("CUDA server was not ready within 60 checks")
 
 
+def cross_file_candidates(database, version, rows):
+    definitions = {}
+    for row in read_evidence(database, version=version):
+        if row["kind"] == "function":
+            definitions.setdefault(qualified_symbol(row), []).append(row)
+    selected = []
+    seen = {row["id"] for row in rows}
+    with read_connection(database) as db:
+        for anchor in rows[:3]:
+            calls = db.execute("""
+                SELECT calls.expression FROM call_sites AS calls JOIN call_scopes AS src
+                  ON src.version = calls.version AND src.scope = calls.caller
+                WHERE calls.version = ? AND src.path = ? AND calls.start_line BETWEEN ? AND ?
+                  AND calls.reason = 'dynamic_binding' AND calls.expression LIKE '%.%'
+                ORDER BY calls.start_line, calls.start_col
+                """, (version, anchor["path"], anchor["start_line"], anchor["end_line"]))
+            for (expression,) in calls:
+                matches = definitions.get(expression, ())
+                if len(matches) != 1:
+                    continue
+                match = matches[0]
+                if match["path"] != anchor["path"] and match["id"] not in seen:
+                    selected.append(read_evidence(database, evidence_id=match["id"]))
+                    seen.add(match["id"])
+                    if len(selected) == 2:
+                        return selected
+    return selected
+
+
+async def ask_with_cross_file_candidates(database, question, config, version, capture, trace):
+    started = perf_counter()
+    retrieval = Settings(**config["retrieval"])
+    _, ranked = await asyncio.to_thread(
+        collect_evidence, database, question, retrieval, Path(config["project"]["data_dir"]) / "bge",
+        version, True,
+    )
+    rows = [read_evidence(database, evidence_id=key) for key in ranked]
+    extra = cross_file_candidates(database, version, rows)
+    rows = [*rows[:3], *extra, *rows[3:]][:retrieval.top_k]
+    result = await answer_candidates(question, rows, version, inference_config(config["inference"]),
+                                     on_delta=capture)
+    trace["prompt_evidence_ids"] = result.pop("prompt_evidence_ids")
+    trace["candidates"] = [{"id": row["id"], "source": ranked.get(row["id"], "cross_file_hint")}
+                           for row in rows]
+    result["elapsed_ms"] = (perf_counter() - started) * 1000
+    return result
+
+
 async def run_pairs(args, config, version, questions):
     # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
@@ -95,13 +146,15 @@ async def run_pairs(args, config, version, questions):
             order = ("default",)
         else:
             order = ("vector", "hybrid") if args.compare_retrieval else ("A3", "A4")
+            if args.compare_cross_file:
+                order = ("vector", "cross_file")
             if number % 2:
                 order = order[::-1]
         for arm in order:
             settings = config
             if args.compare_retrieval:
                 settings = {**config, "retrieval": {**config["retrieval"], "strategy": arm}}
-            elif arm != "default":
+            elif not args.compare_cross_file and arm != "default":
                 settings = {**config, "features": {**config.get("features", {}), "call_evidence": arm == "A4"}}
             trace = {}
             fragments = []
@@ -109,8 +162,13 @@ async def run_pairs(args, config, version, questions):
             async def capture(text):
                 fragments.append(text)
 
-            result = await ask(args.database, question["question"], settings, version,
-                               on_delta=capture, trace=trace)
+            if arm == "cross_file":
+                result = await ask_with_cross_file_candidates(
+                    args.database, question["question"], settings, version, capture, trace,
+                )
+            else:
+                result = await ask(args.database, question["question"], settings, version,
+                                   on_delta=capture, trace=trace)
             sources = []
             for ref in result["references"]:
                 source = read_evidence(args.database, evidence_id=ref["id"])
@@ -120,7 +178,7 @@ async def run_pairs(args, config, version, questions):
                         or len(source["source"].split("\n")) != ref["end_line"] - ref["start_line"] + 1):
                     raise ValueError(f"Invalid citation in question {question['id']} {arm}")
                 sources.append(source)
-            if args.compare_retrieval:
+            if args.compare_retrieval or args.compare_cross_file:
                 for candidate in trace["candidates"]:
                     source = read_evidence(args.database, evidence_id=candidate["id"])
                     candidate.update({field: source[field] for field in
@@ -139,6 +197,8 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("configs/mvp.example.toml"))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-cross-file", action="store_true",
+                      help="Compare vector retrieval with cross-file hints on the development questions")
     mode.add_argument("--compare-retrieval", action="store_true",
                       help="Compare vector and hybrid with call evidence on the Phase 3 development questions")
     mode.add_argument("--default-baseline", action="store_true",
@@ -152,19 +212,24 @@ def main():
     for path, expected in FIXTURES.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
-    question_file = DEVELOPMENT_QUESTIONS if args.compare_retrieval else QUESTIONS
+    development = args.compare_retrieval or args.compare_cross_file
+    question_file = DEVELOPMENT_QUESTIONS if development else QUESTIONS
     with question_file.open(encoding="utf-8-sig", newline="") as stream:
         questions = list(csv.DictReader(stream, delimiter="\t"))
     with args.config.open("rb") as stream:
         config = tomllib.load(stream)
-    if not (args.default_baseline or args.compare_retrieval):
+    if not (args.default_baseline or development):
         config["retrieval"]["strategy"] = "hybrid"
+    if args.compare_cross_file:
+        config["retrieval"]["strategy"] = "vector"
     if args.top_k is not None:
         if not 1 <= args.top_k <= 50:
             parser.error("--top-k must be between 1 and 50")
         config["retrieval"]["top_k"] = args.top_k
-    if args.call_evidence or args.compare_retrieval:
+    if args.call_evidence or development:
         config.setdefault("features", {})["call_evidence"] = True
+    if args.compare_cross_file and config["retrieval"]["top_k"] < 5:
+        parser.error("--compare-cross-file requires at least five candidate slots")
     inference = config["inference"]
     if (inference["context_tokens"], inference["max_input_tokens"], inference["max_output_tokens"],
             inference["parallel"]) != (4096, 3072, 512, 1):
@@ -210,7 +275,9 @@ def main():
         settings["retrieval"] = {key: value for key, value in settings["retrieval"].items()
                                  if key != "strategy"}
         settings["retrieval_arms"] = ["vector", "hybrid"]
-    if args.default_baseline or args.compare_retrieval:
+    if args.compare_cross_file:
+        settings["cross_file_hints"] = {"anchors": 3, "limit": 2}
+    if args.default_baseline or development:
         settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,
               "fixture_sha256": {path.name: value for path, value in FIXTURES.items()},
@@ -218,7 +285,7 @@ def main():
               "requested_device": "CUDA0", "gpu_layer_offload": "verified" if "offloaded 29/29 layers" in logs
               else "unverified in server log", "encoder": BgeEncoder.identity, "call_rule": RULE_VERSION,
               "settings": settings, "settings_sha256": digest(settings), "call_labels": edges, "questions": rows}
-    if args.compare_retrieval:
+    if development:
         result.update(question_file=question_file.as_posix(), questions_sha256=digest(questions))
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)

@@ -214,6 +214,23 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 报告记录两组检索设置、开发题摘要、逐题候选位置、实际入模 ID、回答和可回读的引用。复跑时使用新的报告文件名。
 
+### 跨文件实现补证实验
+
+在 Phase 3 的同一组 20 道开发题上交替比较向量检索和增加跨文件候选后的结果。两组均开启已有调用关系补证，使用 10 条候选和 3072/512 Token 输入输出预算。实验读取前 3 条候选源码范围内标为 `dynamic_binding` 的调用表达式。如果表达式与同一快照中另一个文件的唯一函数定义匹配，就优先加入该定义，最多补 2 条。这个匹配只用于检索提示，动态绑定仍由原调用图记录为未解析。匹配优先级、候选来源和实际入模 ID 均记入报告。
+
+| 配置 | 完整正确 | 正确拒答 | 引用位置可核对 | 输入 Token 中位数 | 端到端中位数 |
+|---|---:|---:|---:|---:|---:|
+| 向量加已有调用关系 | 12/20 | 4/4 | 32/32 | 2730 | 2.65 秒 |
+| 增加跨文件候选 | 13/20 | 4/4 | 32/32 | 2676.5 | 2.65 秒 |
+
+两道题的回答发生变化。第 14 题补入 `class_registry.get_class`，模型将异常类型答对为 `RegistryError`。返回的引用能核对异常类型，调用方源码虽已入模，却未在答案中引用。第 16 题补入 `class_registry.register`，模型仍未说出类名和完整模块限定名这两个注册键。两组各运行一次，GPU 实际卸载层数未从日志确认。策略目前通过评测开关使用。
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-cross-file-comparison.json --compare-cross-file --top-k 10 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+复用上一节的索引和运行参数。报告位于本机忽略目录 `artifacts/phase4/dev-cross-file-comparison.json`。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
