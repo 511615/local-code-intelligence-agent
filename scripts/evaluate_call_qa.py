@@ -133,7 +133,12 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("configs/mvp.example.toml"))
     parser.add_argument("--default-baseline", action="store_true",
                         help="Run one pass with the configured retrieval strategy and call-evidence setting")
+    parser.add_argument("--top-k", type=int, help="Override the candidate count while keeping the same evidence budget")
+    parser.add_argument("--call-evidence", action="store_true",
+                        help="Enable call-graph neighbors for a default-baseline run")
     args = parser.parse_args()
+    if args.call_evidence and not args.default_baseline:
+        parser.error("--call-evidence requires --default-baseline")
     for path, expected in FIXTURES.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
@@ -141,6 +146,12 @@ def main():
         config = tomllib.load(stream)
     if not args.default_baseline:
         config["retrieval"]["strategy"] = "hybrid"
+    if args.top_k is not None:
+        if not 1 <= args.top_k <= 50:
+            parser.error("--top-k must be between 1 and 50")
+        config["retrieval"]["top_k"] = args.top_k
+    if args.call_evidence:
+        config.setdefault("features", {})["call_evidence"] = True
     inference = config["inference"]
     if (inference["context_tokens"], inference["max_input_tokens"], inference["max_output_tokens"],
             inference["parallel"]) != (4096, 3072, 512, 1):
