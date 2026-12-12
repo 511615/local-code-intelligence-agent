@@ -169,6 +169,17 @@ def cross_file_candidates(database, version, rows):
     return selected
 
 
+def prioritize_question_symbols(question, rows):
+    def mentioned(symbol):
+        return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])", question))
+
+    matched = [row for row in rows if row.get("name") and (
+        mentioned(row["name"]) or mentioned(qualified_symbol(row))
+    )]
+    matched_ids = {row["id"] for row in matched}
+    return [*matched, *(row for row in rows if row["id"] not in matched_ids)]
+
+
 def imported_symbol_candidates(database, version, rows):
     imports = []
     source_paths = {row["path"] for row in rows if row["path"].startswith("src/")}
@@ -230,7 +241,7 @@ def imported_symbol_candidates(database, version, rows):
 
 async def ask_with_cross_file_candidates(database, question, config, version, capture, trace, *,
                                          system=None, expand_imports=False, budget_order="ranked"):
-    if budget_order not in {"ranked", "short_source_first"}:
+    if budget_order not in {"ranked", "short_source_first", "question_symbol_first"}:
         raise ValueError(f"Unknown evidence budget order: {budget_order}")
     started = perf_counter()
     retrieval = Settings(**config["retrieval"])
@@ -244,6 +255,8 @@ async def ask_with_cross_file_candidates(database, question, config, version, ca
     provenance = {row["id"]: ranked.get(row["id"], "cross_file_hint") for row in rows}
     if budget_order == "short_source_first":
         rows.sort(key=lambda row: len(row["source"]))
+    elif budget_order == "question_symbol_first":
+        rows = prioritize_question_symbols(question, rows)
     if expand_imports:
         imported = await asyncio.to_thread(
             imported_symbol_candidates, database, version, rows,
@@ -303,8 +316,10 @@ async def run_pairs(args, config, version, questions):
         or args.compare_prompt_coverage or args.compare_answer_repair
         or args.acceptance or args.acceptance_20261213
     )
-    development = (args.compare_retrieval or args.compare_cross_file or args.compare_budget_selection
-                   or compare_prompts or args.compare_import_expansion)
+    development = (
+        args.compare_retrieval or args.compare_cross_file or args.compare_budget_selection
+        or args.compare_question_symbol_budget or compare_prompts or args.compare_import_expansion
+    )
     # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
     rows = []
@@ -320,6 +335,8 @@ async def run_pairs(args, config, version, questions):
                 order = ("vector", "cross_file")
             if args.compare_budget_selection:
                 order = ("ranked", "short_source_first")
+            if args.compare_question_symbol_budget:
+                order = ("ranked", "question_symbol_first")
             if args.compare_import_expansion:
                 order = ("base", "import_expansion")
             if args.compare_prompt:
@@ -351,7 +368,7 @@ async def run_pairs(args, config, version, questions):
                     args.database, question["question"], settings, version, capture, trace,
                     system=CHECKLIST_SYSTEM, expand_imports=arm == "import_expansion",
                 )
-            elif arm in ("ranked", "short_source_first"):
+            elif arm in ("ranked", "short_source_first", "question_symbol_first"):
                 result = await ask_with_cross_file_candidates(
                     args.database, question["question"], settings, version, capture, trace,
                     budget_order=arm,
@@ -413,6 +430,8 @@ def main():
                       help="Compare retrieval with supplemental explicitly imported symbol definitions")
     mode.add_argument("--compare-budget-selection", action="store_true",
                       help="Compare ranked evidence with shortest-source-first budget selection on development questions")
+    mode.add_argument("--compare-question-symbol-budget", action="store_true",
+                      help="Prioritize retrieved evidence whose symbol is named in the question")
     mode.add_argument("--compare-prompt-details", action="store_true",
                       help="Compare checklist and detail prompts with cross-file hints on development questions")
     mode.add_argument("--compare-prompt", action="store_true",
@@ -439,10 +458,12 @@ def main():
     for path, expected in fixtures.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
-    cross_file = (args.compare_cross_file or args.compare_budget_selection or args.compare_prompt
-                  or args.compare_prompt_details or args.compare_prompt_strict
-                  or args.compare_prompt_coverage or args.compare_answer_repair
-                  or args.compare_import_expansion or acceptance)
+    cross_file = (
+        args.compare_cross_file or args.compare_budget_selection or args.compare_question_symbol_budget
+        or args.compare_prompt or args.compare_prompt_details or args.compare_prompt_strict
+        or args.compare_prompt_coverage or args.compare_answer_repair
+        or args.compare_import_expansion or acceptance
+    )
     development = args.compare_retrieval or cross_file
     question_file = (ACCEPTANCE_20261213_QUESTIONS if args.acceptance_20261213 else
                     ACCEPTANCE_QUESTIONS if args.acceptance else
@@ -534,6 +555,8 @@ def main():
         settings["imported_symbol_expansion"] = {"limit": 2, "strategy": "hybrid", "require_unique_definition": True}
     if args.compare_budget_selection:
         settings["evidence_budget_order_arms"] = ["ranked", "short_source_first"]
+    if args.compare_question_symbol_budget:
+        settings["evidence_budget_order_arms"] = ["ranked", "question_symbol_first"]
     if args.default_baseline or development:
         settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,

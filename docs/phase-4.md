@@ -386,6 +386,22 @@ $db = './artifacts/phase4/holdout-index-v6-final-20261212.sqlite'
 
 逐题输出、候选来源、入模证据与引用保存在本机忽略目录 `artifacts/phase4/dev-budget-selection-20261213.json`。两组要求的拒答都正确，所有返回引用位置均通过回读校验。GPU 层卸载数未从服务日志确认。下一轮应优先保留与问题中明确符号匹配的证据，再对其余候选按预算筛选做开发集对照。
 
+### 2026-12-13 问题点名符号优先的证据预算对照
+
+在评测脚本增加 `--compare-question-symbol-budget`。两组使用相同的向量 top-k 10、调用关系补证和最多两条跨文件候选。实验组把名称与问题明确匹配的候选符号排在前面，其余候选保持检索顺序。该入口只用于开发题评测，不改变产品默认问答。
+
+使用相同的 20 道开发题和 v6 Marshmallow 快照交替运行。问题点名符号优先组人工完整正确 **16/20**，原检索顺序基线为 **15/20**。提升来自第 15 题，答案明确补上“存在错误时才抛出 `ValidationError`”这一条件。第 09 和第 11 题改了措辞或引用数量，正确性没有变化。4 道证据不足题两组均正确拒答。
+
+两组最终送入模型的证据 ID 集合在 20 题中完全一致，只有 3 题的证据先后顺序变化。基线和实验组输入 Token 中位数均为 2676.5，端到端中位数分别为 2.937 秒和 2.910 秒。基线引用 32/32 条、实验组 33/33 条均通过快照、路径和行号回读校验。GPU 层卸载数仍未从服务日志确认。
+
+这是一项开发集结果，不能替代新冻结的最终验收。它说明预算顺序可能帮助模型把条件说完整，但没有扩大模型实际看到的证据范围。公开验收题仍不用于调参。逐题结果在本机忽略目录 `artifacts/phase4/dev-question-symbol-budget-20261213.json`，复跑命令如下。
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-question-symbol-budget-20261213.json --compare-question-symbol-budget --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+下一步应检查开发题里标准答案要求的源码是否已经进入候选，再区分“检索没找到”和“模型没能概括证据”，据此决定下一项 RAG 改动。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
