@@ -281,6 +281,25 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 逐题记录保存在本机忽略目录 `artifacts/phase4/dev-coverage-prompt-full-20261212.json`。
 
+### 答案生成后复核实验
+
+在同一 v6 快照和 20 道开发题上比较单次回答与两次生成。复核组先按现有逐项提示生成草稿，再把原问题、草稿和第一遍实际入模的同一批证据交给模型检查并重写。两组使用相同检索、调用关系、跨文件候选和 3072 Token 单次输入上限。
+
+| 流程 | 完整正确 | 正确拒答 | 引用位置可核对 | 每题总输入 Token 中位数 | 每题总输出 Token 中位数 | 端到端中位数 |
+|---|---:|---:|---:|---:|---:|---:|
+| 单次回答 | 15/20 | 4/4 | 31/31 | 2687.5 | 32 | 2.80 秒 |
+| 回答后复核 | 15/20 | 4/4 | 31/31 | 5391.5 | 64 | 4.93 秒 |
+
+人工按同一完整要点标准评分，复核后的最终答案与初稿在 20 题上没有改变答题完整性，答全数没有增加。两遍流程的中位耗时约为单次的 1.76 倍，输入 Token 中位数约为 2 倍。复核只能检查第一遍入模证据，没有新增检索，因此不适合解决缺证据问题。当前结果不支持把双遍流程加入日常问答。GPU 实际卸载层数未从服务日志确认。
+
+复跑命令：
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-answer-repair-20261212.json --compare-answer-repair --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+逐题初稿、复核答案和计量保存在本机忽略目录 `artifacts/phase4/dev-answer-repair-20261212.json`。
+
 ### 独立验收题集首次运行
 
 新建 20 道题，12 道单文件问题、4 道跨文件问题、4 道源码无法作答的问题。覆盖中英文，按人工标准答案另存每题必需的源码位置。题目与先前 Phase 3 开发题及 Phase 4 问题的原句没有重复。题目和证据清单的 SHA-256 分别为 `f7b731235110710bb0d936c2a729b119ebeb2465ea0be1918191aa97a8a682b5` 和 `08538e07c1da766c4b5e1a20480b98833c724ddbc0068fcd77afeef377f61d7d`。评测入口在运行前校验两项哈希。
