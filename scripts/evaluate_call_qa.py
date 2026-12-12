@@ -22,7 +22,7 @@ from backend.answer import ask
 from backend.call_graph import RULE_VERSION
 from backend.embedding import BgeEncoder
 from backend.snapshot import digest, read_evidence
-from scripts.evaluate_qa import COMMIT, MANIFEST_SHA256, MODEL_SHA256
+from scripts.evaluate_qa import COMMIT, MANIFEST_SHA256, MODEL_SHA256, QUESTIONS as DEVELOPMENT_QUESTIONS
 
 QUESTIONS = Path("docs/phase-4-holdout.tsv")
 LABELS = Path("docs/phase-4-call-labels.json")
@@ -85,10 +85,8 @@ async def wait_for_model(process, url, key):
     raise RuntimeError("CUDA server was not ready within 60 checks")
 
 
-async def run_pairs(args, config, version):
-    with QUESTIONS.open(encoding="utf-8", newline="") as stream:
-        questions = list(csv.DictReader(stream, delimiter="\t"))
-    # Warm the shared embedding cache and GPU with a question outside the held-out set.
+async def run_pairs(args, config, version, questions):
+    # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
     rows = []
     for number, question in enumerate(questions):
@@ -96,10 +94,14 @@ async def run_pairs(args, config, version):
         if args.default_baseline:
             order = ("default",)
         else:
-            order = ("A3", "A4") if number % 2 == 0 else ("A4", "A3")
+            order = ("vector", "hybrid") if args.compare_retrieval else ("A3", "A4")
+            if number % 2:
+                order = order[::-1]
         for arm in order:
             settings = config
-            if arm != "default":
+            if args.compare_retrieval:
+                settings = {**config, "retrieval": {**config["retrieval"], "strategy": arm}}
+            elif arm != "default":
                 settings = {**config, "features": {**config.get("features", {}), "call_evidence": arm == "A4"}}
             trace = {}
             fragments = []
@@ -118,6 +120,11 @@ async def run_pairs(args, config, version):
                         or len(source["source"].split("\n")) != ref["end_line"] - ref["start_line"] + 1):
                     raise ValueError(f"Invalid citation in question {question['id']} {arm}")
                 sources.append(source)
+            if args.compare_retrieval:
+                for candidate in trace["candidates"]:
+                    source = read_evidence(args.database, evidence_id=candidate["id"])
+                    candidate.update({field: source[field] for field in
+                                      ("path", "name", "start_line", "end_line")})
             runs[arm] = {**result, **trace, "raw_output": "".join(fragments), "verified_sources": sources}
             print(f"{question['id']} {arm}: {result['status']}", flush=True)
         rows.append({**question, "order": order, "runs": runs})
@@ -131,8 +138,11 @@ def main():
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("configs/mvp.example.toml"))
-    parser.add_argument("--default-baseline", action="store_true",
-                        help="Run one pass with the configured retrieval strategy and call-evidence setting")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-retrieval", action="store_true",
+                      help="Compare vector and hybrid with call evidence on the Phase 3 development questions")
+    mode.add_argument("--default-baseline", action="store_true",
+                      help="Run one pass with the configured retrieval strategy and call-evidence setting")
     parser.add_argument("--top-k", type=int, help="Override the candidate count while keeping the same evidence budget")
     parser.add_argument("--call-evidence", action="store_true",
                         help="Enable call-graph neighbors for a default-baseline run")
@@ -142,15 +152,18 @@ def main():
     for path, expected in FIXTURES.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
+    question_file = DEVELOPMENT_QUESTIONS if args.compare_retrieval else QUESTIONS
+    with question_file.open(encoding="utf-8-sig", newline="") as stream:
+        questions = list(csv.DictReader(stream, delimiter="\t"))
     with args.config.open("rb") as stream:
         config = tomllib.load(stream)
-    if not args.default_baseline:
+    if not (args.default_baseline or args.compare_retrieval):
         config["retrieval"]["strategy"] = "hybrid"
     if args.top_k is not None:
         if not 1 <= args.top_k <= 50:
             parser.error("--top-k must be between 1 and 50")
         config["retrieval"]["top_k"] = args.top_k
-    if args.call_evidence:
+    if args.call_evidence or args.compare_retrieval:
         config.setdefault("features", {})["call_evidence"] = True
     inference = config["inference"]
     if (inference["context_tokens"], inference["max_input_tokens"], inference["max_output_tokens"],
@@ -182,7 +195,7 @@ def main():
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
             async def run():
                 await wait_for_model(process, inference["base_url"], key)
-                return await run_pairs(args, config, version)
+                return await run_pairs(args, config, version, questions)
 
             try:
                 rows = asyncio.run(run())
@@ -193,7 +206,11 @@ def main():
     settings = {"retrieval": config["retrieval"], "inference": {
         field: value for field, value in inference.items() if field != "base_url"
     }}
-    if args.default_baseline:
+    if args.compare_retrieval:
+        settings["retrieval"] = {key: value for key, value in settings["retrieval"].items()
+                                 if key != "strategy"}
+        settings["retrieval_arms"] = ["vector", "hybrid"]
+    if args.default_baseline or args.compare_retrieval:
         settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,
               "fixture_sha256": {path.name: value for path, value in FIXTURES.items()},
@@ -201,6 +218,8 @@ def main():
               "requested_device": "CUDA0", "gpu_layer_offload": "verified" if "offloaded 29/29 layers" in logs
               else "unverified in server log", "encoder": BgeEncoder.identity, "call_rule": RULE_VERSION,
               "settings": settings, "settings_sha256": digest(settings), "call_labels": edges, "questions": rows}
+    if args.compare_retrieval:
+        result.update(question_file=question_file.as_posix(), questions_sha256=digest(questions))
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False, indent=2)
 

@@ -190,6 +190,30 @@ $db = './artifacts/phase4/holdout-index.sqlite'
 
 候选深度和调用关系补证复跑时，可把上面的命令分别替换为 `--top-k 20`、`--top-k 50` 或增加 `--call-evidence`。`--top-k` 只改变检索候选数，不提高输入 Token 上限。
 
+### 开发题检索策略对照
+
+在同一 v6 快照上复用 Phase 3 的 20 道开发题，逐题交替运行两种检索。两组都开启调用关系补证，取 10 条候选，使用同一模型及 3072/512 输入输出预算。按预期答案的全部要点人工评分，证据不足题须正确拒答。引用位置由脚本逐条核对。
+
+| 检索 | 完整正确 | 正确拒答 | 实际入模片段总数 | 输入 Token 中位数 | 端到端中位数 | 引用位置可核对 |
+|---|---:|---:|---:|---:|---:|---:|
+| 语义 | 12/20 | 4/4 | 162 | 2730 | 2.74 秒 | 32/32 |
+| 语义加关键词 | 12/20 | 3/4 | 144 | 2804 | 3.32 秒 | 32/32 |
+
+两组共同丢分题为 04、06、12、13、14、15、16。第 04、06、12 题的关键函数已入模，回答仍遗漏提示使用完整路径、返回列表及其顺序、子类检查前验证输入为类型等要点。第 13 题只提及共享常量，第 15 题漏答抛出异常的条件。第 14、16 题的 `class_registry.get_class` 和 `class_registry.register` 都没进候选。加入关键词后，第 01 题补齐了字典包装与合并步骤，第 19 题却把示例代码中的密码字段当成特定生产环境的证据。两组各跑一次，耗时仅作观察，实际 GPU 卸载层数未从日志确认。
+
+回看前一轮 12 题报告，第 05–07 题需要的 `ensure_text_type`、`is_collection`、`get_value` 都没进候选。第 03 题的 `assert_time_equal` 已入模，模型仍答反了微秒检查。下一轮在开发题上测试给跨文件实现留候选位置，并追踪其是否在同一 Token 预算中入模。策略定稿后另行冻结独立验收题。
+
+```powershell
+$python = './.venv311/Scripts/python.exe'
+$engine = 'D:/local-code-intelligence-agent'
+$repo = './data/acceptance/archive/marshmallow-b8149cec77d16357d11b08f86de3b13e6fe02fa0'
+$db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
+& $python -m backend index $repo $db
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-retrieval-comparison.json --compare-retrieval --top-k 10 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+报告记录两组检索设置、开发题摘要、逐题候选位置、实际入模 ID、回答和可回读的引用。复跑时使用新的报告文件名。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
