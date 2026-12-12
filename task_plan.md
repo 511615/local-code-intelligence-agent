@@ -6,11 +6,11 @@
 
 ## Next Step
 
-公开基准目标和第一阶段结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [Phase 2 全量结果](docs/phase-2.md#2026-12-13-首次全量结果)。RepoQA Python 100 题已经完成检索基线，向量在首次留出 80 题上 Recall@10 为 64/80，高于 BM25 的 20/80 和 RRF 的 48/80。接下来在不改模型的前提下实现 RepoQA 官方 BLEU method 4 / 0.8 单题评分，核验本机 16K 上下文可行性，然后配对比较直接长上下文与 RAG。80 题只作冻结复验，不用于调参。CoReQA 暂列候选，待确认数据和评分器可复现后再决定是否采用。
+公开基准目标和第一阶段结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [Phase 2 全量结果](docs/phase-2.md#2026-12-13-首次全量结果)。RepoQA Python 100 题已经完成检索基线，向量在首次留出 80 题上 Recall@10 为 64/80，高于 BM25 的 20/80 和 RRF 的 48/80。接下来在不改模型的前提下实现 RepoQA 官方 BLEU method 4 / 0.8 单题评分，用真实 RepoQA 格式重复验证 16K 代码上下文稳定性，随后配对比较直接长上下文与 RAG。80 题只作冻结复验，不用于调参。CoReQA 暂列候选，待确认数据和评分器可复现后再决定是否采用。
 
 ## Current Phase
 
-Phase 5.3 的独立审查待完成。公开 RAG 基准第一阶段已完成 RepoQA Python 100 题的向量、BM25 和 RRF 检索基线。下一步是核对官方生成评分、16K 上下文硬件可行性，并实现同模型长上下文与 RAG 配对评测。目标、分组、评分定义和实测结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [Phase 2](docs/phase-2.md#2026-12-13-首次全量结果)。
+Phase 5.3 的独立审查待完成。公开 RAG 基准第一阶段已完成 RepoQA Python 100 题的向量、BM25 和 RRF 检索基线。官方评分协议已核对。17K 合成输入单次通过，但内存余量不足。接下来用真实 RepoQA 输入重复测稳定性，再实现同模型直接长上下文与 RAG 配对评测。目标、分组、评分定义和实测结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [Phase 2](docs/phase-2.md#2026-12-13-首次全量结果)。
 
 ## Phases
 

@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 from backend.retrieval import CACHE_SCHEMA, Retrieval, Settings
 from backend.snapshot import build_snapshot, git, read_evidence
+from scripts.evaluate_retrieval import summarize
 
 
 class FakeEncoder:
@@ -23,6 +24,11 @@ class FakeEncoder:
         if not query:
             self.batches.append(len(texts))
         return np.asarray(list(repeat([1, 0], len(texts))), dtype="<f4")
+
+
+class RetrievalEvaluationTests(unittest.TestCase):
+    def test_summarize_empty_question_subset(self):
+        self.assertEqual(summarize([]), {})
 
 
 class RetrievalTests(unittest.TestCase):

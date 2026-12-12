@@ -119,6 +119,8 @@ def evaluate_repository(record, root, encoder, settings, rerank=False):
 
 def summarize(repositories):
     questions = [q for repo in repositories for q in repo["questions"]]
+    if not questions:
+        return {}
     metrics = {}
     for strategy in questions[0]["runs"]:
         runs = [q["runs"][strategy] for q in questions]
@@ -172,15 +174,14 @@ def main():
         with TemporaryDirectory(prefix="repoqa-") as directory:
             results.append(evaluate_repository(record, Path(directory), encoder, settings, rerank=args.rerank))
     metrics = summarize(results)
-    development_repositories = set(PILOT_REPOSITORIES)
-    development_results = [repository for repository in results
-                           if repository["repo"] in development_repositories]
-    heldout_results = [repository for repository in results
-                       if repository["repo"] not in development_repositories]
-    subset_metrics = {
-        "development_pilot": summarize(development_results),
-        "heldout_repositories": summarize(heldout_results),
-    }
+    subset_metrics = {"development_pilot": metrics}
+    if args.scope == "python-full":
+        development = [repo for repo in results if repo["repo"] in PILOT_REPOSITORIES]
+        heldout = [repo for repo in results if repo["repo"] not in PILOT_REPOSITORIES]
+        subset_metrics = {
+            "development_pilot": summarize(development),
+            "heldout_repositories": summarize(heldout),
+        }
     repository_metrics = {repository["repo"]: summarize([repository]) for repository in results}
     settings_record = vars(settings).copy()
     if args.rerank:

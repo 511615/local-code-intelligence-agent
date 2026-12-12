@@ -57,3 +57,18 @@ if ($LASTEXITCODE -ne 0) { throw '8K probe failed' }
 本机已下载并校验 llama.cpp b12644 的 CUDA 12.4 主包与运行库，解压至 `D:/local-code-intelligence-agent/runtime/b12644-cuda/`。使用该目录下的 `llama-server.exe`，将复现命令的设备改为 `CUDA0` 并指定新输出目录，即可复跑 4K 对照。
 
 同一模型的 4K 对照通过 6/6 次，29/29 层卸载到 RTX 4060。长请求为 3029 tokens，首段延迟中位数 1.730 秒，生成吞吐中位数 43.34 tokens/s。整卡显存采样峰值 5639 MiB，系统可用内存采样最低值 4032 MiB。原始记录位于 `artifacts/phase0/cuda-4096/`。
+
+
+## RepoQA 16K 上下文初测
+
+为检查公开 RepoQA 默认 16,384 代码 token 档位，本机 CUDA 探针增加 20,480 context 设置，使用 17,000 token 输入预算和单次合成请求。复跑命令如下，输出路径必须是新目录。
+
+```powershell
+& ./.venv311/Scripts/python.exe scripts/phase0_smoke.py `
+    --server D:/local-code-intelligence-agent/runtime/b12644-cuda/llama-server.exe `
+    --model D:/local-code-intelligence-agent/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf `
+    --device CUDA0 --context 20480 --input-budget 17000 --repeats 1 `
+    --output artifacts/phase0/repoqa-16k-context-probe-20261213
+```
+
+2026-12-13 单次运行实际输入 16,959 token，29/29 层卸载到 GPU，首 Token 13.15 秒，生成速度 12.42 token/s，整卡显存采样峰值 7,497 MiB，系统可用内存最低 337 MiB。请求能生成正确短答案，但这是重复注释填充的合成输入。低内存余量且只有一次测量，暂不能据此认定真实 RepoQA 上下文稳定可用。原始输出在本机忽略目录 `artifacts/phase0/repoqa-16k-context-probe-20261213/`。

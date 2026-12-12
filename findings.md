@@ -81,6 +81,7 @@ Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型
 
 ### RepoQA 官方评分协议核对
 
-- RepoQA Search Needle Function 的官方题集以自然语言描述要求从代码上下文找目标函数。默认单题门槛是 BLEU method 4 相似度 0.8，同时目标函数需比其他候选函数更相似。0.8 是单题源码相似度门槛，不是整套题 80% 通过率。官方基准原始上下文配置为约 16K 代码 token。
+- RepoQA Search Needle Function 的官方题集以自然语言描述要求从代码上下文找目标函数。官方以生成函数和 10 个候选针函数逐一计算 BLEU method 4 相似度，单题需目标函数最相似且相似度达到默认 0.8。0.8 是单题源码相似度门槛，不是整套题 80% 通过率。默认代码上下文是 16,384 token。官方 CLI 文档写 DeepSeekCoder tokenizer，而当前 `make_code_context` 代码加载 CodeLlama tokenizer，复现时应锁定代码版本和实际 tokenizer。
+- 2026-12-13 用 CUDA 20,480 context、17,000 输入预算做一次合成输入探针。实际 prompt 16,959 token，29/29 层卸载到 GPU，生成约 12.42 token/s，首 Token 13.15 秒，整卡显存峰值 7,497 MiB，系统可用内存最低 337 MiB。单次合成输入跑通，不足以证明真实 RepoQA 题目下能稳定评测。原始采样在本机忽略目录 `artifacts/phase0/repoqa-16k-context-probe-20261213/`。
 - 本项目 RepoQA Python 检索 Recall@K/MRR 是定位证据的诊断指标，不能与官方 BLEU 通过率或论文模型分数直接比较。下一阶段需调用官方评分器，控制同一 Qwen 模型和输入预算，对照直接长上下文与项目 RAG。
 - 主来源 https://evalplus.github.io/repoqa.html ，论文 https://openreview.net/forum?id=hK9YSrFuGf 。CoReQA 的数据与评分器可复现性尚待核实，暂不作为确定的首个端到端验收集。

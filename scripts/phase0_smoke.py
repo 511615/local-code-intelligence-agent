@@ -158,7 +158,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path)
     parser.add_argument("--model", type=Path)
-    parser.add_argument("--context", type=int, choices=(4096, 8192), default=4096)
+    parser.add_argument("--context", type=int, choices=(4096, 8192, 20480), default=4096)
     parser.add_argument("--device", help="llama.cpp device name from --list-devices")
     parser.add_argument("--input-budget", type=int)
     parser.add_argument("--gpu-layers", type=int, default=99)
@@ -171,7 +171,8 @@ def main():
         return
     if not args.server or not args.model or not args.server.is_file() or not args.model.is_file():
         parser.error("Provide existing --server and --model paths")
-    input_budget = args.input_budget or (3072 if args.context == 4096 else 6000)
+    defaults = {4096: 3072, 8192: 6000, 20480: 17000}
+    input_budget = args.input_budget or defaults[args.context]
     if not 256 <= input_budget <= args.context - 64:
         parser.error("Input budget must leave at least 64 tokens for generation")
     output = args.output or Path("artifacts/phase0") / time.strftime("%Y%m%d-%H%M%S")

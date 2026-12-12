@@ -331,3 +331,17 @@
 - 留出集向量 Recall@1/5/10 为 46.3%/76.3%/80%，MRR@10 为 0.575，热查询延迟中位数 31.2 ms。BM25 Recall@10 为 25%，RRF 为 60%。这些是检索指标，不是官方问答生成分数。
 - 评测运行约 35 分 38 秒，BGE 在 CPU 编码。RepoQA 有两个 Python 目标文件超过产品默认 256 KB 单文件限制，评测使用 600 KB 上限并写入报告元数据。产品默认值未改变。
 - 评测脚本增加 `--scope python-full`、Recall@1、开发集/留出集拆分和逐仓库汇总。`py_compile` 与 `git diff --check` 通过。下一步对齐 RepoQA 官方 BLEU method 4 评分，并做同模型长上下文与 RAG 对照。
+
+
+## 2026-12-13 RepoQA 上下文容量初测与评分协议核对
+
+- 查阅官方 RepoQA 仓库代码。单题通过条件为目标针函数在候选针函数中相似度最高，且 NLTK BLEU method 4 达到默认 0.8。这个值是单题代码相似度门槛，不是题集正确率。
+- 官方文档将默认 16,384 代码 token tokenizer 记为 DeepSeekCoder，但 `make_code_context` 实际加载 CodeLlama tokenizer，记录为上游文档/实现不一致，后续将按锁定源码复现并保存 tokenizer 版本。
+- 增加 `phase0_smoke.py` 的 20,480 context 档，并在 RTX 4060 Laptop 上以 Qwen2.5-Coder-7B Q4_K_M 做 1 次 16,959 输入 token 合成请求。29/29 层 GPU 卸载，请求成功；首 Token 13.15 秒，生成 12.42 token/s，整卡显存峰值 7,497 MiB，系统可用内存最低 337 MiB。只能说明单次能运行，不能当作真实 RepoQA 的稳定支持结论。原始报告位于本机忽略目录 `artifacts/phase0/repoqa-16k-context-probe-20261213/`。
+- 修复 `evaluate_retrieval.summarize([])` 对默认 pilot 空留出分组的崩溃，并新增回归测试。定向测试、Python 编译、`git diff --check` 已通过。还需跑一次全量测试，再将本轮更改同步远程。
+
+
+## 2026-12-13 RepoQA pilot 回归通过
+
+- 公开基准评测入口默认 `--scope pilot` 完整通过，20 题输出报告并包含开发集汇总，不再因空留出分组崩溃。Recall@10 为 BM25 40%、向量 60%、RRF 50%，与历史基线一致。查询热延迟中位数分别 7.2、32.2、41.5 ms。
+- 当前项目全量测试 83/83 通过。16K 上下文单次合成探针的结果和限制已写入 Phase 0 与公开基准目标文档。待将本轮修复与文档同步远程。
