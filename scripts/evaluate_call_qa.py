@@ -66,6 +66,7 @@ REVIEW_SYSTEM = (
     "If the evidence cannot answer a required part, reply exactly INSUFFICIENT."
 )
 
+DEVELOPMENT_QUESTIONS_DIGEST = "2761eafcd8644bab08b09a67db9c58041148feb1ea37636bde607416268e8704"
 ACCEPTANCE_QUESTIONS = Path("docs/phase-4-acceptance.tsv")
 ACCEPTANCE_SOURCES = Path("docs/phase-4-acceptance-sources.json")
 ACCEPTANCE_20261213_QUESTIONS = Path("docs/phase-4-acceptance-20261213.tsv")
@@ -228,7 +229,9 @@ def imported_symbol_candidates(database, version, rows):
     return selected
 
 async def ask_with_cross_file_candidates(database, question, config, version, capture, trace, *,
-                                         system=None, expand_imports=False):
+                                         system=None, expand_imports=False, budget_order="ranked"):
+    if budget_order not in {"ranked", "short_source_first"}:
+        raise ValueError(f"Unknown evidence budget order: {budget_order}")
     started = perf_counter()
     retrieval = Settings(**config["retrieval"])
     model_dir = Path(config["project"]["data_dir"]) / "bge"
@@ -239,6 +242,8 @@ async def ask_with_cross_file_candidates(database, question, config, version, ca
     extra = cross_file_candidates(database, version, rows)
     rows = [*rows[:3], *extra, *rows[3:]][:retrieval.top_k]
     provenance = {row["id"]: ranked.get(row["id"], "cross_file_hint") for row in rows}
+    if budget_order == "short_source_first":
+        rows.sort(key=lambda row: len(row["source"]))
     if expand_imports:
         imported = await asyncio.to_thread(
             imported_symbol_candidates, database, version, rows,
@@ -298,8 +303,8 @@ async def run_pairs(args, config, version, questions):
         or args.compare_prompt_coverage or args.compare_answer_repair
         or args.acceptance or args.acceptance_20261213
     )
-    development = (args.compare_retrieval or args.compare_cross_file or compare_prompts
-                   or args.compare_import_expansion)
+    development = (args.compare_retrieval or args.compare_cross_file or args.compare_budget_selection
+                   or compare_prompts or args.compare_import_expansion)
     # Warm the embedding cache and model with a question outside both scored sets.
     await ask(args.database, "What is the purpose of the missing sentinel?", config, version)
     rows = []
@@ -313,6 +318,8 @@ async def run_pairs(args, config, version, questions):
             order = ("vector", "hybrid") if args.compare_retrieval else ("A3", "A4")
             if args.compare_cross_file:
                 order = ("vector", "cross_file")
+            if args.compare_budget_selection:
+                order = ("ranked", "short_source_first")
             if args.compare_import_expansion:
                 order = ("base", "import_expansion")
             if args.compare_prompt:
@@ -343,6 +350,11 @@ async def run_pairs(args, config, version, questions):
                 result = await ask_with_cross_file_candidates(
                     args.database, question["question"], settings, version, capture, trace,
                     system=CHECKLIST_SYSTEM, expand_imports=arm == "import_expansion",
+                )
+            elif arm in ("ranked", "short_source_first"):
+                result = await ask_with_cross_file_candidates(
+                    args.database, question["question"], settings, version, capture, trace,
+                    budget_order=arm,
                 )
             elif arm == "repair":
                 result = await ask_with_answer_repair(
@@ -399,6 +411,8 @@ def main():
                       help="Compare one answer pass with a draft-check-and-repair pass on development questions")
     mode.add_argument("--compare-import-expansion", action="store_true",
                       help="Compare retrieval with supplemental explicitly imported symbol definitions")
+    mode.add_argument("--compare-budget-selection", action="store_true",
+                      help="Compare ranked evidence with shortest-source-first budget selection on development questions")
     mode.add_argument("--compare-prompt-details", action="store_true",
                       help="Compare checklist and detail prompts with cross-file hints on development questions")
     mode.add_argument("--compare-prompt", action="store_true",
@@ -425,15 +439,18 @@ def main():
     for path, expected in fixtures.items():
         if sha256(path) != expected:
             raise ValueError(f"Frozen fixture checksum mismatch: {path}")
-    cross_file = (args.compare_cross_file or args.compare_prompt or args.compare_prompt_details
-                  or args.compare_prompt_strict or args.compare_prompt_coverage
-                  or args.compare_answer_repair or args.compare_import_expansion or acceptance)
+    cross_file = (args.compare_cross_file or args.compare_budget_selection or args.compare_prompt
+                  or args.compare_prompt_details or args.compare_prompt_strict
+                  or args.compare_prompt_coverage or args.compare_answer_repair
+                  or args.compare_import_expansion or acceptance)
     development = args.compare_retrieval or cross_file
     question_file = (ACCEPTANCE_20261213_QUESTIONS if args.acceptance_20261213 else
                     ACCEPTANCE_QUESTIONS if args.acceptance else
                     DEVELOPMENT_QUESTIONS if development else QUESTIONS)
     with question_file.open(encoding="utf-8-sig", newline="") as stream:
         questions = list(csv.DictReader(stream, delimiter="\t"))
+    if args.compare_budget_selection and digest(questions) != DEVELOPMENT_QUESTIONS_DIGEST:
+        raise ValueError("Budget-selection comparison requires the frozen Phase 3 development questions")
     if args.question_ids:
         requested = set(args.question_ids.split(","))
         questions = [question for question in questions if question["id"] in requested]
@@ -515,6 +532,8 @@ def main():
         settings["answer_repair_passes"] = 2
     if args.compare_import_expansion:
         settings["imported_symbol_expansion"] = {"limit": 2, "strategy": "hybrid", "require_unique_definition": True}
+    if args.compare_budget_selection:
+        settings["evidence_budget_order_arms"] = ["ranked", "short_source_first"]
     if args.default_baseline or development:
         settings["features"] = {"call_evidence": config.get("features", {}).get("call_evidence", False) is True}
     result = {"source_commit": COMMIT, "manifest_sha256": MANIFEST_SHA256, "snapshot": version,

@@ -1,8 +1,8 @@
 # 2026-12-13 独立验收人工评分
 
-运行报告：`artifacts/phase4/acceptance-run-20261213.json`（本机忽略文件）  
-冻结提交：`460f9011d32be7c86a0e2bb7b533417c43fc644c`  
-题目 SHA-256：`a9bbfc28a2c0b1d29d197ce4d06ebbde71eab134011d426ce3dbfb3d621e33b9`  
+运行报告：`artifacts/phase4/acceptance-run-20261213.json`（本机忽略文件）
+冻结提交：`460f9011d32be7c86a0e2bb7b533417c43fc644c`
+题目 SHA-256：`a9bbfc28a2c0b1d29d197ce4d06ebbde71eab134011d426ce3dbfb3d621e33b9`
 评分位置 SHA-256：`4850c3bfc203130740de02be038e7002e471c8a6f2ca5aabdc8878096a4b8f08`
 
 ## 结果

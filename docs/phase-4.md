@@ -367,6 +367,25 @@ $db = './artifacts/phase4/holdout-index-v6-final-20261212.sqlite'
 
 输入 Token 中位数为 2,946.5，端到端中位数为 2.947 秒。GPU 请求指定 CUDA0 与 99 层卸载，但日志没有实际卸载层数，故 GPU 卸载状态未验证。逐题人工判分和候选/入模证据诊断见 [本轮评分记录](phase-4-acceptance-20261213-score.md)。本题集已公开，不再用于后续调参或验收。
 
+### 2026-12-13 开发题证据预算顺序对照
+
+为排查候选代码进不了模型输入的问题，在评测脚本增加 `--compare-budget-selection`。两组使用相同向量 top-k 10、调用关系和跨文件候选，只改变送入预算前的顺序。一组保持检索相关度排序，另一组按源码片段长度从短到长排序。该选项只用于评测，不改变产品默认问答。
+
+| 顺序 | 完整正确 | 正确拒答 | 引用位置可回读 | 输入 Token 中位数 | 端到端中位数 |
+|---|---:|---:|---:|---:|---:|
+| 检索相关度优先 | 15/20 | 4/4 | 32/32 | 2676.5 | 3.033 秒 |
+| 短片段优先 | 14/20 | 4/4 | 23/23 | 2460 | 2.677 秒 |
+
+短片段优先少用了约 217 个输入 Token，耗时中位数少约 356 毫秒，但完整正确少一题。它补全了第 12 题的 `issubclass`/`isinstance` 条件，却让第 14 题拿到无关的集合判断代码；第 07 题也没明确说除以 1000。第 16 题仍漏掉注册时使用的类名键。短片段顺序没有带来准确率提升，因此不进入产品问答流程。
+
+复跑命令：
+
+```powershell
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/dev-budget-selection-20261213.json --compare-budget-selection --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+逐题输出、候选来源、入模证据与引用保存在本机忽略目录 `artifacts/phase4/dev-budget-selection-20261213.json`。两组要求的拒答都正确，所有返回引用位置均通过回读校验。GPU 层卸载数未从服务日志确认。下一轮应优先保留与问题中明确符号匹配的证据，再对其余候选按预算筛选做开发集对照。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
