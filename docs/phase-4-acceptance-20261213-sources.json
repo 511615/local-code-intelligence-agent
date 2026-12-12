@@ -1,0 +1,134 @@
+{
+  "01": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 253,
+      "end_line": 263
+    }
+  ],
+  "02": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 315,
+      "end_line": 340
+    }
+  ],
+  "03": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 213,
+      "end_line": 217
+    }
+  ],
+  "04": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 218,
+      "end_line": 220
+    }
+  ],
+  "05": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 358,
+      "end_line": 368
+    }
+  ],
+  "06": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 991,
+      "end_line": 999
+    }
+  ],
+  "07": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 950,
+      "end_line": 962
+    }
+  ],
+  "08": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 910,
+      "end_line": 924
+    }
+  ],
+  "09": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 1886,
+      "end_line": 1927
+    }
+  ],
+  "10": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 776,
+      "end_line": 791
+    }
+  ],
+  "11": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 697,
+      "end_line": 725
+    }
+  ],
+  "12": [
+    {
+      "path": "src/marshmallow/schema.py",
+      "start_line": 418,
+      "end_line": 447
+    }
+  ],
+  "13": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 265,
+      "end_line": 273
+    },
+    {
+      "path": "src/marshmallow/validate.py",
+      "start_line": 64,
+      "end_line": 88
+    }
+  ],
+  "14": [
+    {
+      "path": "src/marshmallow/decorators.py",
+      "start_line": 195,
+      "end_line": 224
+    },
+    {
+      "path": "src/marshmallow/schema.py",
+      "start_line": 151,
+      "end_line": 188
+    }
+  ],
+  "15": [
+    {
+      "path": "src/marshmallow/decorators.py",
+      "start_line": 173,
+      "end_line": 192
+    },
+    {
+      "path": "src/marshmallow/schema.py",
+      "start_line": 1205,
+      "end_line": 1225
+    }
+  ],
+  "16": [
+    {
+      "path": "src/marshmallow/fields.py",
+      "start_line": 817,
+      "end_line": 836
+    },
+    {
+      "path": "src/marshmallow/validate.py",
+      "start_line": 380,
+      "end_line": 423
+    }
+  ]
+}

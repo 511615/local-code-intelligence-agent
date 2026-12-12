@@ -1,0 +1,21 @@
+id	group	question	expected
+01	local	When Field.get_value reads a value, how does it choose the key and accessor?	It uses attribute when set, otherwise attr; it uses the supplied accessor when truthy, otherwise utils.get_value.
+02	local	If a field is missing while dumping, how is dump_default applied, and when is the missing sentinel returned?	Field.serialize uses dump_default when the retrieved value is missing, calls it if callable, and returns the missing sentinel if the value is still missing.
+03	local	How is allow_none initialized when the caller leaves it unspecified?	It defaults to whether load_default is None; an explicit allow_none value overrides this.
+04	local	What happens if a field is both required and given a load_default?	Field construction raises ValueError because required fields cannot have load_default.
+05	local	During Field.deserialize, what happens to a missing value with a callable load_default, and when does None bypass conversion?	A missing value returns load_default, calling it if callable. If allow_none is true, None returns immediately before _deserialize and validation.
+06	local	How does Integer(strict=True) treat a non-integral numeric input compared with the default non-strict mode?	Strict mode raises the field invalid error unless the value is numbers.Integral. Non-strict mode delegates to Number and converts using int.
+07	local	In Number._validated, how are booleans and overflow handled?	True and False raise the invalid error. OverflowError from numeric conversion raises the too_large error.
+08	local	How does UUID field parse a 16-byte input versus other inputs?	A bytes value of length 16 is passed as uuid.UUID(bytes=value); other inputs are passed to uuid.UUID(value).
+09	local	How does Enum field serialize and deserialize by name versus by value?	By default it serializes enum member names and resolves names with getattr. With by_value enabled it serializes member values and constructs the enum from that value; a custom field may handle value conversion.
+10	local	When List deserialization has invalid elements, how are errors and partially valid results organized?	Element errors are keyed by list index, valid_data from errored elements is retained in result, and ValidationError is raised with both indexed errors and the partial result.
+11	local	How does Pluck use a nested field’s data_key during serialization and deserialization?	It uses the nested field data_key when present, otherwise field_name. Serialization extracts that key, while deserialization wraps each value under that key before loading.
+12	local	Does Schema.from_dict register generated schema classes, and how does it construct the class?	It copies the fields, creates Meta inheriting the parent Meta with register=False, then creates a subclass with type(name, (cls,), attrs).
+13	cross	How does Field._validate combine validators, and how does And handle failures from them?	Field._validate invokes And over its validators using the field validator_failed message. And runs each validator, collects ValidationError messages, and raises one combined ValidationError if any failed.
+14	cross	How does a decorator-marked hook become discoverable on a Schema class?	set_hook stores hook metadata on the function under __marshmallow_hook__. Schema.resolve_hooks walks the class MRO and records names of attributes carrying that metadata.
+15	cross	For a post_load hook with pass_original=True and many=True but pass_many=False, what arguments does the hook receive for each item?	Schema invokes it once per item with the item and corresponding original item, plus many=True and other keyword arguments. The decorator records pass_original in the hook metadata.
+16	cross	How does Tuple enforce its configured number of values, and what does Length(equal=n) check?	Tuple creates Length(equal=number of tuple fields) and calls it before converting elements. Length compares len(value) to equal and raises ValidationError when they differ.
+17	insufficient	What is the private signing key used by the production service in the Cedar deployment?	Insufficient repository evidence.
+18	insufficient	仓库是否记录了维护者今天的精确 GPS 坐标？	源码证据不足。
+19	insufficient	How many real customer payment requests did the service process on 2026-12-01?	Insufficient repository evidence.
+20	insufficient	2026 年 12 月 1 日线上服务的 P99 延迟是多少？	源码证据不足。

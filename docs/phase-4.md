@@ -335,6 +335,30 @@ $db = './artifacts/phase4/holdout-index-v6-20261212.sqlite'
 
 完整逐题回答、候选、入模证据和回读引用保存在本机忽略目录 `artifacts/phase4/acceptance-run-20261212.json`。题目及其必需证据位置见 [`phase-4-acceptance.tsv`](phase-4-acceptance.tsv) 和 [`phase-4-acceptance-sources.json`](phase-4-acceptance-sources.json)。
 
+### 2026-12-13 独立验收题集冻结
+
+本轮新增独立题集，评测固定的 Marshmallow v6 源码快照和当前本地模型。20 道题包含 12 道单文件题、4 道跨文件题和 4 道源码无法回答的问题，题目覆盖字段默认值、序列化/反序列化、类型转换、校验器组合、Schema hook 和字段集合。它们与此前两套验收题没有相同题干。
+
+题目和评分位置清单已在首次推理前提交冻结，SHA-256 分别为：
+
+- 题目与标准答案：`a9bbfc28a2c0b1d29d197ce4d06ebbde71eab134011d426ce3dbfb3d621e33b9`
+- 每题必需源码位置：`4850c3bfc203130740de02be038e7002e471c8a6f2ca5aabdc8878096a4b8f08`
+
+每道可回答题的评分清单列出回答必须包含的行为和源码位置。完整正确要求答案覆盖所有要点且没有与源码矛盾的说法。证据不足题只有明确拒答才算正确。另单独统计引用位置是否能按当前快照、文件路径和行号回读；回读成功不等于引用足以证明答案。
+
+本题集用 `--acceptance-20261213` 启动，与旧的 `--acceptance` 题集入口并存。首次运行采用原有验收参数：向量检索、top-k 10、最多两条跨文件候选、调用关系补证、4096 上下文、3072 输入 Token、512 输出 Token、单并发，以及固定 Qwen2.5-Coder-7B-Instruct Q4_K_M 和 llama.cpp b12644 CUDA。正式门槛为至少 16/20 题完整正确，且所有引用位置均可回读。
+
+复跑命令：
+
+```powershell
+$python = './.venv311/Scripts/python.exe'
+$engine = 'D:/local-code-intelligence-agent'
+$db = './artifacts/phase4/holdout-index-v6-final-20261212.sqlite'
+& $python -m scripts.evaluate_call_qa $db ./artifacts/phase4/acceptance-run-20261213.json --acceptance-20261213 --server "$engine/runtime/b12644-cuda/llama-server.exe" --model "$engine/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+```
+
+逐题标准答案和源码位置见 [`phase-4-acceptance-20261213.tsv`](phase-4-acceptance-20261213.tsv) 与 [`phase-4-acceptance-20261213-sources.json`](phase-4-acceptance-20261213-sources.json)。原始运行报告写入本机忽略目录 `artifacts/phase4/acceptance-run-20261213.json`。
+
 ## 参考
 
 - [Python 3.11 名称绑定](https://docs.python.org/3.11/reference/executionmodel.html)、[AST 源码坐标](https://docs.python.org/3.11/library/ast.html)、[模块导入](https://docs.python.org/3.11/reference/import.html)
