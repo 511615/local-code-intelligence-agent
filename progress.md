@@ -345,3 +345,16 @@
 
 - 公开基准评测入口默认 `--scope pilot` 完整通过，20 题输出报告并包含开发集汇总，不再因空留出分组崩溃。Recall@10 为 BM25 40%、向量 60%、RRF 50%，与历史基线一致。查询热延迟中位数分别 7.2、32.2、41.5 ms。
 - 当前项目全量测试 83/83 通过。16K 上下文单次合成探针的结果和限制已写入 Phase 0 与公开基准目标文档。本轮修复和文档已提交并推送到 `rag-rerank-evaluation`，提交 `576a3c0`。
+
+
+## 2026-12-13 RepoQA 官方长上下文配对评测
+
+- 固定 RepoQA 上游提交 `ae876deb1365dbf5a15b0533723c8ed123eee586`。用官方 `make_code_context`、`needle_evaluator`、CodeLlama tokenizer 固定 revision 和文件 SHA-256 构造并评分 Python 100 题。评测依赖在 `requirements-repoqa.txt`，与产品运行依赖分开。
+- 直接组使用官方上下文构造，RAG 组使用现成全量向量 top 10。两组同一模型、提示模板、温度 0、1024 输出上限及 16,384 CodeLlama Token 最大代码上下文预算。正式比较跳过用于开发的 Black 和 Marshmallow，只运行其他 8 个仓库的 80 题。
+- 官方评分结果为直接上下文 64/80（80.00%），当前向量 RAG 55/80（68.75%），平均 BLEU method 4 分别为 0.830 和 0.753。配对结果里 RAG-only 通过 7 题、direct-only 通过 16 题、两组都通过 48 题、两组都失败 9 题。
+- 留出集中 RAG top 10 对 67/80 题包含目标函数证据，55 题通过官方评分，12 题虽检索到目标但生成没过，另 13 题未召回目标。该分类用于下一轮开发集诊断。
+- 使用 RTX 4060 Laptop、llama.cpp b12644 CUDA、Qwen2.5-Coder-7B-Instruct Q4_K_M、单并发、20,480 context、batch/ubatch 256/128、贪心生成和 1024 输出上限。代码闭合围栏停止策略完成 160 个请求。移除该标记的预检在长输入时触发 CUDA illegal memory access。服务剥掉停止标记时，评分器入口补回闭合围栏，生成的代码正文不变。
+- 配对运行约 34 分 38 秒，整卡显存采样峰值 7,710 MiB，系统可用内存最低采样值 31 MiB。全部请求完成，但系统内存余量很低。
+- 逐题结果、资源记录、服务日志和失败预检保存在本机忽略目录 `artifacts/phase2/`。重新按修正后的上下文装箱规则核验，100 题 RAG 代码上下文与已运行样本相同。未将原始结果提交 Git。
+- `python -m unittest discover -s tests -v` 全项目测试通过 83/83。RepoQA 脚本 Python 编译与 `git diff --check` 通过。
+- 下一步只在 20 道开发题上改进目标证据召回和上下文组织，冻结方案后以同样口径复跑 80 道留出题。
