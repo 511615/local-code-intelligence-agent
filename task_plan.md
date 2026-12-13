@@ -6,11 +6,16 @@
 
 ## Next Step
 
-RepoQA 官方输入构造、评分器与首轮留出配对结果见 [RepoQA Python 端到端评测](docs/repoqa-generation.md)。下一步只在 Black 与 Marshmallow 的 20 道开发题上分析 RAG 的目标漏召回和上下文取舍，选出方案后冻结配置，再用同模型、同题集和同官方评分器复跑 80 道留出题。首轮留出结果是直接上下文 64/80，当前 RAG 55/80，RAG top 10 命中目标函数 67/80。真实长上下文 160 个请求跑完，但系统可用内存最低采样只有 31 MiB，需记录为本机运行限制。不得用留出题调参。
+当前优先推进 [本地推理优化](docs/inference-optimization.md)：先用已验证的 llama.cpp CUDA 基线建立可重复的延迟、吞吐、显存、内存和质量记录，比较 KV cache 与服务配置，再评估主流框架 vLLM 在本机的可运行性和对照边界。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
 
 ## Current Phase
 
-公开 RAG 基准第一阶段已完成 RepoQA Python 100 题检索基线、官方上下文构造和评分器接入，以及 80 道留出题同模型直接上下文/RAG 配对评测。当前进入 RAG 差异分析。Phase 5.3 独立审查仍待完成。公开基准目标、配对分数和内存限制见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [RepoQA Python 端到端评测](docs/repoqa-generation.md)。
+公开 RAG 基准第一阶段已完成 RepoQA Python 100 题检索基线、官方上下文构造和评分器接入，以及 80 道留出题同模型直接上下文/RAG 配对评测。RAG 优化暂停并保留为后续待办。当前新开本地推理优化工作包，范围、对照指标和边界见 [本地推理优化](docs/inference-optimization.md)。Phase 5.3 独立审查仍待完成。公开基准结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [RepoQA Python 端到端评测](docs/repoqa-generation.md)。
+
+### Phase 6: 本地推理服务优化
+- **Status:** in_progress
+- 优先优化推理底层。使用 llama-bench、短合成请求和少量固定开发样例。除非用户重新明确要求，禁止重跑 RepoQA 80 题全量测试。Q8_0/on 已完成一次直接上下文回归，得分 64/80。
+- 已完成 KV、Flash Attention 和批处理初测。下一步用 512/512 候选测试并发调度和长上下文内存边界，再准备 HF 量化权重做 vLLM 对照。RAG 调优保持待办。
 
 ## Phases
 

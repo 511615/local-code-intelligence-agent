@@ -358,3 +358,16 @@
 - 逐题结果、资源记录、服务日志和失败预检保存在本机忽略目录 `artifacts/phase2/`。重新按修正后的上下文装箱规则核验，100 题 RAG 代码上下文与已运行样本相同。未将原始结果提交 Git。
 - `python -m unittest discover -s tests -v` 全项目测试通过 83/83。RepoQA 脚本 Python 编译与 `git diff --check` 通过。
 - 下一步只在 20 道开发题上改进目标证据召回和上下文组织，冻结方案后以同样口径复跑 80 道留出题。
+
+
+## 2026-12-13 推理优化首轮实测
+
+- 用户将推理优化调整为当前优先任务，RAG 优化转入待办。新增 [本地推理优化计划](docs/inference-optimization.md)，涵盖 llama.cpp 参数、KV cache、vLLM 对照、并发与质量回归。
+- 扩展 `scripts/phase0_smoke.py`，支持设置 K/V cache 精度、Flash Attention、batch/ubatch 与生成上限，并把配置写进 setup 元数据。扩展 `scripts/evaluate_repoqa_generation.py` 支持记录推理配置和选择 direct/RAG 条件，便于隔离质量回归。
+- RTX 4060 Laptop、llama.cpp b12644 CUDA、Qwen2.5-Coder-7B-Instruct Q4_K_M，在 8K context、约 5,959 输入 token 上对 F16/Q8_0 KV 与 Flash Attention auto/on 做 4 组各 3 次测试。结果见 [推理优化记录](docs/inference-optimization.md#当前执行切片)。Q8_0 省约 140–288 MiB 整卡显存采样，但解码速度低约 5–6%；短合成输入准确且无失败。
+- 用 Black/Marshmallow 20 道开发题比较原 F16/auto 与 Q8_0/on。官方分数分别为 direct 16/20 对 15/20，RAG 11/20 对 11/20。开发集差一题，不能据此归因于 KV cache 量化。
+- 冻结 Q8_0/on 后在 RepoQA 80 道留出题只运行 direct 条件，官方分数 64/80、平均 BLEU 0.8301328774，与 F16/auto 基线完全相同。80 请求全部完成，耗时 1,266.66 秒，整卡显存采样峰值 7,288 MiB，系统可用内存最低仍只有 160 MiB。
+- vLLM 可行性核查确认 WSL Ubuntu 24.04.5 和 GPU 透传已可用，但 Linux Python 环境未装 pip，vLLM 未安装。直接用 GGUF 是其高度实验性路径，后续应准备 Hugging Face 量化制品再做框架对照，本轮未安装 vLLM。
+- 项目全量 unittest 83/83 通过；两份脚本 `py_compile` 及 CLI help 通过。原始结果保留在本机忽略目录 `artifacts/inference-optimization/`。
+- 已按用户要求改用底层短基准和少量固定请求，除非用户重新明确要求，不再运行 80 道留出题。llama-bench 三档微批测试中输入吞吐提升 26.4%。8K 服务批大小调整至 512/512，三次长请求首字中位数降至 3.176 秒。下一步验证并发调度与内存边界，RAG 暂缓。
+- 四槽服务短测完成 21/21 个请求，1、2、4 路总吞吐分别为 40.02、50.21、96.68 token/s。4 路延迟中位数 2.63 秒。单元测试 83/83 通过。待验证长输入并发、服务调度和 vLLM。

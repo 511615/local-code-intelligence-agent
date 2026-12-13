@@ -85,3 +85,11 @@ Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型
 - 2026-12-13 用 CUDA 20,480 context、17,000 输入预算做一次合成输入探针。实际 prompt 16,959 token，29/29 层卸载到 GPU，生成约 12.42 token/s，首 Token 13.15 秒，整卡显存峰值 7,497 MiB，系统可用内存最低 337 MiB。单次合成输入跑通，不足以证明真实 RepoQA 题目下能稳定评测。原始采样在本机忽略目录 `artifacts/phase0/repoqa-16k-context-probe-20261213/`。
 - 本项目 RepoQA Python 检索 Recall@K/MRR 是定位证据的诊断指标，不能与官方 BLEU 通过率或论文模型分数直接比较。下一阶段需调用官方评分器，控制同一 Qwen 模型和输入预算，对照直接长上下文与项目 RAG。
 - 主来源 https://evalplus.github.io/repoqa.html ，论文 https://openreview.net/forum?id=hK9YSrFuGf 。CoReQA 的数据与评分器可复现性尚待核实，暂不作为确定的首个端到端验收集。
+
+## 2026-12-13 推理优化与 vLLM 可行性
+
+- 当前硬件为 RTX 4060 Laptop 8,188 MiB、Windows 10、16 GiB 系统内存。已有 llama.cpp b12644 CUDA 与 Qwen2.5-Coder-7B-Instruct Q4_K_M。
+- 本机 WSL2 Ubuntu 24.04.5 可见 RTX 4060，但 Ubuntu Python 环境尚未安装 pip，vLLM 未安装。按 vLLM 当前官方安装说明，Windows 用户需使用 WSL。官方 GGUF 支持页面将其标注为高度实验性并要求额外 GGUF 插件。
+- 用原 GGUF 直接测试 vLLM 不能当作主流 HF 模型部署的代表结果。换成 HF 量化权重会同时改变推理框架和模型量化制品。应在后续独立工作包中准备 vLLM 常规模型制品并明确对照限制，不把本小时的 llama.cpp KV cache 实验与框架对比混淆。
+- 一小时内先在同一 llama.cpp CUDA 构建与固定输入上比较 F16/Q8_0 KV cache 和 Flash Attention。使用 6,000 token 合成输入、8K context、单并发、3 次重复；合成负载只验证容量和延迟，不能替代 RepoQA 质量测试。
+- 来源：vLLM GPU 安装 https://docs.vllm.ai/en/latest/getting_started/installation/gpu/；vLLM GGUF 支持 https://docs.vllm.ai/en/latest/features/quantization/gguf/。

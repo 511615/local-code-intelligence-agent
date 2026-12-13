@@ -232,7 +232,9 @@ def launch_server(args):
         str(args.server), "--model", str(args.model), "--host", "127.0.0.1",
         "--port", str(args.port), "--ctx-size", str(args.context_size),
         "--parallel", "1", "--n-gpu-layers", "99", "--batch-size", str(args.batch_size),
-        "--ubatch-size", str(args.ubatch_size), "--offline", "--device", "CUDA0", "-lv", "4",
+        "--ubatch-size", str(args.ubatch_size),
+        "--cache-type-k", args.cache_type_k, "--cache-type-v", args.cache_type_v,
+        "--flash-attn", args.flash_attn, "--offline", "--device", "CUDA0", "-lv", "4",
     ]
     log = args.output.with_suffix(".server.log").open("w", encoding="utf-8")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
@@ -281,6 +283,28 @@ def request_answer(client, task, condition, max_new_tokens, stop_at_code_fence):
 
 def evaluate(args):
     tasks = [json.loads(line) for line in args.prepared.read_text(encoding="utf-8").splitlines()]
+    args.results.parent.mkdir(parents=True, exist_ok=True)
+    run_config = {
+        "engine": "llama.cpp",
+        "server": str(args.server),
+        "model": str(args.model),
+        "context_size": args.context_size,
+        "batch_size": args.batch_size,
+        "ubatch_size": args.ubatch_size,
+        "parallel": 1,
+        "cache_type_k": args.cache_type_k,
+        "cache_type_v": args.cache_type_v,
+        "flash_attn": args.flash_attn,
+        "max_new_tokens": args.max_new_tokens,
+        "stop_at_code_fence": args.stop_at_code_fence,
+        "conditions": list(args.conditions),
+    }
+    config_path = args.results.with_suffix(".config.json")
+    if args.results.exists() and args.results.stat().st_size:
+        if not config_path.exists() or json.loads(config_path.read_text(encoding="utf-8")) != run_config:
+            raise ValueError("Missing or different inference configuration. Choose a new results path.")
+    else:
+        config_path.write_text(json.dumps(run_config, ensure_ascii=False, indent=2), encoding="utf-8")
     with gzip.open(args.dataset, "rt", encoding="utf-8") as stream:
         release = json.load(stream)
     repos = {repo["repo"]: repo for repo in release["python"]}
@@ -309,7 +333,6 @@ def evaluate(args):
     started = time.monotonic()
     monitor = threading.Thread(target=sample, daemon=True)
     monitor.start()
-    args.results.parent.mkdir(parents=True, exist_ok=True)
     selected_tasks = tasks[:args.limit] if args.limit else tasks
     try:
         if args.stability_repeats:
@@ -351,7 +374,7 @@ def evaluate(args):
             with args.results.open("a", encoding="utf-8") as stream:
                 for task in selected_tasks:
                     repo = repos[task["repo"]]
-                    for condition in ("direct", "rag"):
+                    for condition in args.conditions:
                         key = (task["repo"], task["name"], condition)
                         if key in existing or (args.heldout_only and task["repo"] in {"psf/black", "marshmallow-code/marshmallow"}):
                             continue
@@ -480,6 +503,9 @@ def main():
     parser.add_argument("--context-size", type=int, default=20_480)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--ubatch-size", type=int, default=128)
+    parser.add_argument("--cache-type-k", choices=("f16", "q8_0", "q4_0"), default="f16")
+    parser.add_argument("--cache-type-v", choices=("f16", "q8_0", "q4_0"), default="f16")
+    parser.add_argument("--flash-attn", choices=("auto", "on", "off"), default="auto")
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument(
         "--stop-at-code-fence",
@@ -494,6 +520,13 @@ def main():
     parser.add_argument("--stability-only", action="store_true",
                         help="Stop after the repeated real-context stability checks")
     parser.add_argument("--heldout-only", action="store_true")
+    parser.add_argument(
+        "--conditions",
+        nargs="+",
+        choices=("direct", "rag"),
+        default=("direct", "rag"),
+        help="Conditions to run, for example --conditions direct",
+    )
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args)

@@ -99,11 +99,11 @@ def build_prompt(base_url, input_budget, case_id):
     return f"Case {case_id}." + padding * low + "\n" + question
 
 
-def request_completion(base_url, input_budget, case_id):
+def request_completion(base_url, input_budget, case_id, max_output_tokens):
     prompt = build_prompt(base_url, input_budget, case_id)
     body = {
         "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 64,
+        "max_tokens": max_output_tokens,
         "cache_prompt": False,
         "temperature": 0,
         "stream": True,
@@ -162,6 +162,12 @@ def main():
     parser.add_argument("--device", help="llama.cpp device name from --list-devices")
     parser.add_argument("--input-budget", type=int)
     parser.add_argument("--gpu-layers", type=int, default=99)
+    parser.add_argument("--cache-type-k", choices=("f16", "q8_0", "q4_0"), default="f16")
+    parser.add_argument("--cache-type-v", choices=("f16", "q8_0", "q4_0"), default="f16")
+    parser.add_argument("--flash-attn", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--ubatch-size", type=int, default=128)
+    parser.add_argument("--max-output-tokens", type=int, default=64)
     parser.add_argument("--repeats", type=int, choices=(1, 3), default=3)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--fts-only", action="store_true")
@@ -172,9 +178,11 @@ def main():
     if not args.server or not args.model or not args.server.is_file() or not args.model.is_file():
         parser.error("Provide existing --server and --model paths")
     defaults = {4096: 3072, 8192: 6000, 20480: 17000}
-    input_budget = args.input_budget or defaults[args.context]
-    if not 256 <= input_budget <= args.context - 64:
-        parser.error("Input budget must leave at least 64 tokens for generation")
+    input_budget = defaults[args.context] if args.input_budget is None else args.input_budget
+    if not 0 < args.ubatch_size <= args.batch_size:
+        parser.error("Require 0 < ubatch-size <= batch-size")
+    if args.max_output_tokens <= 0 or not 256 <= input_budget <= args.context - args.max_output_tokens:
+        parser.error("Reserve a positive output budget and at least 256 input tokens within context")
     output = args.output or Path("artifacts/phase0") / time.strftime("%Y%m%d-%H%M%S")
     output.mkdir(parents=True)
     with socket.socket() as listener:
@@ -185,11 +193,22 @@ def main():
         str(args.server.resolve()), "--model", str(args.model.resolve()),
         "--host", "127.0.0.1", "--port", str(port), "--ctx-size", str(args.context),
         "--parallel", "1", "--n-gpu-layers", str(args.gpu_layers),
-        "--batch-size", "256", "--ubatch-size", "128", "--offline", "-lv", "4",
+        "--batch-size", str(args.batch_size), "--ubatch-size", str(args.ubatch_size),
+        "--cache-type-k", args.cache_type_k, "--cache-type-v", args.cache_type_v,
+        "--flash-attn", args.flash_attn, "--offline", "-lv", "4",
     ]
     if args.device:
         command.extend(["--device", args.device])
-    setup = {"command": command, "gpu_used_mib_before": gpu_memory()}
+    setup = {
+        "command": command,
+        "gpu_used_mib_before": gpu_memory(),
+        "cache_type_k": args.cache_type_k,
+        "cache_type_v": args.cache_type_v,
+        "flash_attn": args.flash_attn,
+        "batch_size": args.batch_size,
+        "ubatch_size": args.ubatch_size,
+        "max_output_tokens": args.max_output_tokens,
+    }
     (output / "setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     stop = Event()
     samples = []
@@ -214,7 +233,9 @@ def run_probe(args, output, base_url, command, input_budget):
                 for budget in (None, input_budget):
                     for trial in range(args.repeats):
                         case_id = f"{'long' if budget else 'short'}-{trial + 1}"
-                        result = request_completion(base_url, budget, case_id)
+                        result = request_completion(
+                            base_url, budget, case_id, args.max_output_tokens
+                        )
                         with (output / "results.jsonl").open("a", encoding="utf-8") as results:
                             results.write(json.dumps(result, ensure_ascii=False) + "\n")
                         print(json.dumps(result, ensure_ascii=True), flush=True)
