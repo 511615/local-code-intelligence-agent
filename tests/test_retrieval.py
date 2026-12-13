@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
+import httpx
+from backend.locate import definitions, select_function
 from backend.retrieval import CACHE_SCHEMA, Retrieval, Settings
 from backend.snapshot import build_snapshot, git, read_evidence
 from scripts.evaluate_retrieval import summarize
@@ -27,11 +29,33 @@ class FakeEncoder:
 
 
 class RetrievalEvaluationTests(unittest.TestCase):
+    def test_invalid_selection_does_not_return_unrelated_source(self):
+        def respond(request):
+            if request.url.path == "/tokenize":
+                return httpx.Response(200, json={"count": 10})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Z"}}], "usage": {}})
+
+        with httpx.Client(base_url="http://localhost", transport=httpx.MockTransport(respond)) as client:
+            with self.assertRaises(ValueError):
+                select_function(client, "find f", [{"source": "def f(): pass", "name": "f"}])
+
     def test_summarize_empty_question_subset(self):
         self.assertEqual(summarize([]), {})
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_function_ranking_reassembles_snapshot_and_excludes_file_duplicates(self):
+        source = "def process_event():\n" + "    event = 1\n" * 90 + "    return event"
+        self.write("events.py", source + "\n\ndef other(): pass\n")
+        version = build_snapshot(self.repo, self.db)["version"]
+        self.write("events.py", "def changed(): pass\n")
+        with Retrieval(self.db, version) as search:
+            hits = search.search("process event", Settings(strategy="function"), FakeEncoder())
+            self.assertEqual([hit["name"] for hit in hits], ["process_event", "other"])
+            selected = definitions(search, hits)[0]
+            self.assertEqual(selected["source"], source)
+            self.assertEqual(len(selected["ids"]), 2)
+
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

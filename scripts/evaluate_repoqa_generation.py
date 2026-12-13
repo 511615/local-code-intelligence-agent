@@ -238,7 +238,7 @@ def launch_server(args):
     ]
     log = args.output.with_suffix(".server.log").open("w", encoding="utf-8")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-    client = httpx.Client(base_url=f"http://127.0.0.1:{args.port}", timeout=args.timeout)
+    client = httpx.Client(base_url=f"http://127.0.0.1:{args.port}", timeout=args.timeout, trust_env=False)
     for _ in range(180):
         if process.poll() is not None:
             log.close()
@@ -254,20 +254,22 @@ def launch_server(args):
     raise TimeoutError("llama-server health check timed out")
 
 
-def request_answer(client, task, condition, max_new_tokens, stop_at_code_fence):
+def request_answer(client, task, condition, max_new_tokens, stop_at_code_fence, engine="vllm"):
     context = task["direct_context"] if condition == "direct" else task["rag_context"]
     prompt = prompt_for_task(task, context)
     request = {
-            "model": "local-qwen",
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0,
-            "max_tokens": max_new_tokens,
-            "stream": False,
-            "cache_prompt": False,
-        }
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0,
+        "max_tokens": max_new_tokens,
+        "stream": False,
+    }
+    if engine == "vllm":
+        request.update(model="coder", repetition_penalty=1.0, top_p=1.0)
+    else:
+        request.update(model="local-qwen", cache_prompt=False)
     if stop_at_code_fence:
         request["stop"] = ["\n```"]
     response = client.post("/v1/chat/completions", json=request)
@@ -285,21 +287,25 @@ def evaluate(args):
     tasks = [json.loads(line) for line in args.prepared.read_text(encoding="utf-8").splitlines()]
     args.results.parent.mkdir(parents=True, exist_ok=True)
     run_config = {
-        "engine": "llama.cpp",
-        "server": str(args.server),
-        "model": str(args.model),
-        "context_size": args.context_size,
-        "batch_size": args.batch_size,
-        "ubatch_size": args.ubatch_size,
+        "engine": args.engine,
+        "prepared_sha256": sha256_file(args.prepared),
         "parallel": 1,
-        "cache_type_k": args.cache_type_k,
-        "cache_type_v": args.cache_type_v,
-        "flash_attn": args.flash_attn,
         "max_new_tokens": args.max_new_tokens,
         "stop_at_code_fence": args.stop_at_code_fence,
         "conditions": list(args.conditions),
     }
     config_path = args.results.with_suffix(".config.json")
+    if args.engine == "vllm":
+        with httpx.Client(base_url=f"http://127.0.0.1:{args.port}", trust_env=False) as probe:
+            models = probe.get("/v1/models").raise_for_status().json()["data"]
+        model = next(m for m in models if m["id"] == "coder" and m["owned_by"] == "vllm")
+        run_config.update(model=model["root"], context_size=model["max_model_len"],
+                          repetition_penalty=1.0, top_p=1.0)
+    else:
+        run_config.update(server=str(args.server), model=str(args.model), context_size=args.context_size,
+                          batch_size=args.batch_size, ubatch_size=args.ubatch_size,
+                          cache_type_k=args.cache_type_k, cache_type_v=args.cache_type_v,
+                          flash_attn=args.flash_attn)
     if args.results.exists() and args.results.stat().st_size:
         if not config_path.exists() or json.loads(config_path.read_text(encoding="utf-8")) != run_config:
             raise ValueError("Missing or different inference configuration. Choose a new results path.")
@@ -315,7 +321,11 @@ def evaluate(args):
             row = json.loads(line)
             if "score" in row:
                 existing.add((row["repo"], row["name"], row["condition"]))
-    process, log, client = launch_server(args)
+    if args.engine == "vllm":
+        process = log = None
+        client = httpx.Client(base_url=f"http://127.0.0.1:{args.port}", timeout=args.timeout, trust_env=False)
+    else:
+        process, log, client = launch_server(args)
     stop = threading.Event()
     resource_samples = []
 
@@ -350,7 +360,7 @@ def evaluate(args):
                     for repeat in range(1, args.stability_repeats + 1):
                         started_request = time.perf_counter()
                         output, usage, finish_reason = request_answer(
-                            client, task, "direct", args.max_new_tokens, args.stop_at_code_fence
+                            client, task, "direct", args.max_new_tokens, args.stop_at_code_fence, args.engine
                         )
                         score = score_output(output, repo, needle, score_module, finish_reason)
                         row = {
@@ -379,9 +389,11 @@ def evaluate(args):
                         if key in existing or (args.heldout_only and task["repo"] in {"psf/black", "marshmallow-code/marshmallow"}):
                             continue
                         try:
+                            request_start = time.perf_counter()
                             output, usage, finish_reason = request_answer(
-                                client, task, condition, args.max_new_tokens, args.stop_at_code_fence
+                                client, task, condition, args.max_new_tokens, args.stop_at_code_fence, args.engine
                             )
+                            request_seconds = time.perf_counter() - request_start
                             needle = next(n for n in repo["needles"] if n["name"] == task["name"])
                             score = score_output(output, repo, needle, score_module, finish_reason)
                             result = {
@@ -389,6 +401,7 @@ def evaluate(args):
                                 "commit_sha": task["commit_sha"],
                                 "name": task["name"],
                                 "condition": condition,
+                                "request_seconds": request_seconds,
                                 "output": output,
                                 "usage": usage,
                                 "finish_reason": finish_reason,
@@ -413,20 +426,20 @@ def evaluate(args):
                             }
                             stream.write(json.dumps(result, ensure_ascii=False) + "\n")
                             stream.flush()
-                            if process.poll() is not None:
-                                raise RuntimeError("llama-server stopped during evaluation") from error
+                            raise RuntimeError("Evaluation interrupted, resume with the same config") from error
     finally:
         stop.set()
         monitor.join(timeout=3)
         client.close()
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-        log.close()
+        if log is not None:
+            log.close()
         args.results.with_suffix(".resources.json").write_text(
             json.dumps(resource_samples, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -478,7 +491,8 @@ def summarize_results(results_path, summary_path):
             for key in ("paired", "direct_passed", "rag_passed", "rag_only_passes", "direct_only_passes")
         },
         "python": platform.python_version(),
-        "model": "Qwen2.5-Coder-7B-Instruct Q4_K_M",
+        "model": json.loads(results_path.with_suffix(".config.json").read_text(encoding="utf-8"))["model"]
+        if results_path.with_suffix(".config.json").exists() else "Qwen2.5-Coder-7B-Instruct Q4_K_M",
         "repoqa_commit": REPOQA_COMMIT,
         "score_rule": "official BLEU method4, target must be most similar and score >= 0.8",
     }
@@ -499,7 +513,8 @@ def main():
     parser.add_argument("--summary", type=Path, default=Path("artifacts/phase2/repoqa-python-paired-official-summary-20261213.json"))
     parser.add_argument("--server", type=Path, default=Path("D:/local-code-intelligence-agent/runtime/b12644-cuda/llama-server.exe"))
     parser.add_argument("--model", type=Path, default=Path("D:/local-code-intelligence-agent/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf"))
-    parser.add_argument("--port", type=int, default=54562)
+    parser.add_argument("--engine", choices=("llama.cpp", "vllm"), default="vllm")
+    parser.add_argument("--port", type=int)
     parser.add_argument("--context-size", type=int, default=20_480)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--ubatch-size", type=int, default=128)
@@ -528,6 +543,8 @@ def main():
         help="Conditions to run, for example --conditions direct",
     )
     args = parser.parse_args()
+    if args.port is None:
+        args.port = 18542 if args.engine == "vllm" else 54562
     if args.mode == "prepare":
         prepare(args)
     elif args.mode == "evaluate":

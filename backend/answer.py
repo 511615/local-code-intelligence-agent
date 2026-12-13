@@ -166,7 +166,7 @@ def collect_evidence(database, question, settings, model_dir, version, call_evid
             encoder = BgeEncoder(model_dir)
         hits = retrieval.search(question, settings, encoder)
         mentions = re.findall(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", question)
-        if retrieval.rows:
+        if retrieval.rows and settings.strategy != "function":
             symbols = {word.casefold() for word in mentions}
             dotted = {word for word in symbols if "." in word}
             exact = []
@@ -188,9 +188,10 @@ def collect_evidence(database, question, settings, model_dir, version, call_evid
                 database, retrieval.version, {word for word in mentions if "." in word}, settings.top_k,
             ))
         for hit in hits:
-            if len(candidates) >= settings.top_k:
-                break
-            candidates.setdefault(hit["id"], "retrieval")
+            for part in hit.get("parts", [hit]):
+                if len(candidates) >= settings.top_k:
+                    break
+                candidates.setdefault(part["id"], "retrieval")
         return retrieval.version, candidates
 
 

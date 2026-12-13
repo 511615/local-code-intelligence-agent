@@ -85,8 +85,8 @@ class WorkflowTests(unittest.TestCase):
         self.addCleanup(release.set)
         config_path = self.root / "config.toml"
         text = Path("configs/mvp.example.toml").read_text().replace(
-            "127.0.0.1:8080", f"127.0.0.1:{server.server_port}",
-        )
+            "127.0.0.1:18542", f"127.0.0.1:{server.server_port}",
+        ).replace('engine = "vllm"', 'engine = "llama.cpp"')
         config_path.write_text(text)
         cmd = [sys.executable, "-m", "backend", "analyze", str(self.database), str(self.task)]
         start = [*cmd, "--path", "main.py", "--symbol", "main", "--question", "What does helper return?",
@@ -147,6 +147,7 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(analyze(self.database, self.task, resume=True), result)
 
     def test_budget_excludes_oversized_evidence_and_rejects_unknown_citation(self):
+        self.config["inference"]["engine"] = "llama.cpp"
         self.config["inference"]["max_input_tokens"] = 3
         self.config["retrieval"]["top_k"] = 2
         evidence_seen = []

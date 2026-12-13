@@ -4,18 +4,13 @@
 
 交付面向本地 Python 仓库的只读代码助手。用户能导入仓库、搜索或提问、查看可核对的源码证据，并在 RTX 4060 Laptop 上复跑检索和推理评测。
 
-## Next Step
-
-当前优先推进 [本地推理优化](docs/inference-optimization.md#冷输入预填充优化)。INT8 预填充三轮冷首字中位数达到 206/513 ms。下一步复核量化质量、显存与热首字回退，定位图回放故障并验证长时稳定性。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
-
 ## Current Phase
 
-公开 RAG 基准第一阶段已完成 RepoQA Python 100 题检索基线、官方上下文构造和评分器接入，以及 80 道留出题同模型直接上下文/RAG 配对评测。RAG 优化暂停并保留为后续待办。当前新开本地推理优化工作包，范围、对照指标和边界见 [本地推理优化](docs/inference-optimization.md)。Phase 5.3 独立审查仍待完成。公开基准结果见 [RAG 公开基准目标](docs/benchmark-goal.md) 与 [RepoQA Python 端到端评测](docs/repoqa-generation.md)。
+2026-12-14 本轮推理与函数定位优化收尾。默认 vLLM，使用 [INT8 预填充](docs/inference-optimization.md#冷输入预填充优化)。本轮由主开发者负责检索、CLI、评测及验证，依赖本机 BGE、已固定的 RepoQA 数据、评分器及 vLLM。验证范围为单元测试、真实 CLI 和 24 + 16 题配对复跑，见 [结果](docs/repoqa-generation.md#函数定位复核)。
 
-### Phase 6: 本地推理服务优化
-- **Status:** in_progress
-- 优先优化推理底层。使用 llama-bench、短合成请求和少量固定开发样例。除非用户重新明确要求，禁止重跑 RepoQA 80 题全量测试。Q8_0/on 已完成一次直接上下文回归，得分 64/80。
-- 已完成 vLLM AWQ、CUDA Graph、调度、前缀复用和并发短测，问答后端可选。下一步主攻 vLLM 首次输入延迟、显存和持续负载稳定性。RAG 调优保持待办。
+## Next Step
+
+本轮完成，保留两项质量差距。前十召回还差 1 题，与长代码通过率差距还需缩小 2 题。后续若继续，优先检查漏检并用新样本独立验证。保持 80 题全量测试冻结。Phase 5.3 独立审查、推理长时稳定性与量化误差验证仍待处理。
 
 ## Phases
 

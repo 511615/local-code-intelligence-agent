@@ -22,9 +22,9 @@ embedding_device = "cpu"
 embedding_batch_size = 16
 
 [inference]
-# For scripts/serve_vllm.sh set engine = "vllm" and use port 18542.
-engine = "llama.cpp"
-base_url = "http://127.0.0.1:8080"
+# Start scripts/serve_vllm.sh --compact-prefill for this profile.
+engine = "vllm"
+base_url = "http://127.0.0.1:18542"
 context_tokens = 4096
 max_input_tokens = 3072
 max_output_tokens = 512

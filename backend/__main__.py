@@ -55,6 +55,7 @@ def main():
     search.add_argument("--strategy", choices=STRATEGIES)
     search.add_argument("--top-k", type=int)
     search.add_argument("--model-dir", type=Path)
+    search.add_argument("--locate", action="store_true", help="Select and return one Python definition via vLLM")
     ask = commands.add_parser("ask", help="Answer a question with snapshot citations")
     ask.add_argument("database", type=Path)
     ask.add_argument("query")
@@ -187,6 +188,18 @@ def search_snapshot(args):
     settings = replace(settings, strategy=args.strategy or settings.strategy,
                        top_k=settings.top_k if args.top_k is None else args.top_k)
     with Retrieval(args.database, args.version) as retrieval:
+        if args.locate:
+            from .answer import inference_config
+            from .embedding import BgeEncoder
+            from .locate import locate
+
+            if config["inference"].get("engine") != "vllm":
+                raise ValueError("--locate requires vLLM")
+            if args.top_k is not None or args.strategy not in (None, "function"):
+                raise ValueError("--locate uses the top 10 function candidates")
+            url, timeout, budget, _ = inference_config(config["inference"])
+            encoder = BgeEncoder(args.model_dir or Path(config["project"]["data_dir"]) / "bge")
+            return locate(retrieval, args.query, encoder, url, timeout, budget)
         encoder = None
         if settings.strategy != "bm25" and args.query.strip() and retrieval.rows:
             from .embedding import BgeEncoder

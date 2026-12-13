@@ -1,8 +1,10 @@
 """Rank evidence from a single immutable snapshot."""
 
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from hashlib import sha256
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -11,7 +13,7 @@ from .read_budget import read_connection
 from .snapshot import read_evidence
 
 
-STRATEGIES = ("bm25", "vector", "hybrid")
+STRATEGIES = ("bm25", "vector", "hybrid", "function")
 VECTOR_ENTRIES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS retrieval_vector_entries_v1 (
     encoder TEXT NOT NULL,
@@ -93,6 +95,13 @@ def terms(text):
         yield from dict.fromkeys([word.lower(), *separated.replace("_", " ").lower().split()])
 
 
+def function_terms(text):
+    return {
+        re.sub(r"(ing|ed|es|s)$", "", word) if len(word) > 4 else word
+        for word in terms(text) if len(word) > 2
+    }
+
+
 class Retrieval:
     def __init__(self, database, version=None, *, deadline=None):
         self.database = Path(database).resolve()
@@ -116,6 +125,7 @@ class Retrieval:
         self.rows = list(spans.values())
         self.lexical = None
         self.vectors = None
+        self.function_features = None
 
     def __enter__(self):
         return self
@@ -286,15 +296,64 @@ class Retrieval:
         scores = self.vectors[1] @ vector
         return [(int(i), float(scores[i])) for i in np.argsort(-scores, kind="stable")]
 
+    def rank_functions(self, query, semantic):
+        """Rank distinct definitions, retaining the best matching chunk's evidence ID."""
+        if self.function_features is None:
+            features = {}
+            frequency = Counter()
+            groups = {}
+            previous = {}
+            for index, (_, name, source) in enumerate(self.corpus()):
+                row = self.rows[index]
+                if row["kind"] not in ("function", "method"):
+                    continue
+                key = row["path"], name
+                prior = previous.get(key)
+                if prior and prior[-1]["end_line"] + 1 == row["start_line"] and (
+                    prior[-1]["end_line"] - prior[-1]["start_line"] == 79
+                    and not re.match(r"\s*(?:@|(?:async\s+)?def\s+)", source)
+                ):
+                    prior.append(row)
+                else:
+                    previous[key] = [row]
+                groups[index] = previous[key]
+                body = function_terms(name + " " + source)
+                features[index] = function_terms(name.split(".")[-1]), body
+                frequency.update(body)
+            self.function_features = features, frequency, groups
+        features, frequency, groups = self.function_features
+        if not features:
+            return []
+        weights = {word: math.log((len(features) + 1) / (frequency[word] + 1))
+                   for word in function_terms(query)}
+        ranked = []
+        for index, similarity in semantic:
+            if index not in features:
+                continue
+            name, body = features[index]
+            overlap = math.fsum(weights[word] * (2 if word in name else 1)
+                                for word in body.intersection(weights))
+            # Calibrated on the development repositories only.
+            score = similarity + 0.012 * overlap / (len(body) + 20) ** 0.45
+            ranked.append((index, score))
+        ranked.sort(key=lambda pair: (-pair[1], pair[0]))
+        unique = {}
+        for index, score in ranked:
+            parts = groups[index]
+            unique.setdefault(parts[0]["id"], (index, score))
+        return list(unique.values())
+
     def search(self, query, settings, encoder=None):
         if not query.strip() or not self.rows:
             return []
         if settings.strategy != "bm25" and encoder is None:
             raise ValueError("Vector retrieval requires a local embedding model")
-        lexical = self.rank_bm25(query) if settings.strategy != "vector" else []
+        lexical = self.rank_bm25(query) if settings.strategy in ("bm25", "hybrid") else []
         semantic = (self.rank_vector(query, encoder, settings.embedding_batch_size)
                     if settings.strategy != "bm25" else [])
-        if settings.strategy == "hybrid":
+        if settings.strategy == "function":
+            ranking = self.rank_functions(query, semantic)
+        elif settings.strategy == "hybrid":
             fused = {}
             for ranking in (lexical, semantic):
                 for rank, (i, _) in enumerate(ranking, start=1):
@@ -302,4 +361,12 @@ class Retrieval:
             ranking = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
         else:
             ranking = lexical if settings.strategy == "bm25" else semantic
-        return [dict(self.rows[i], score=score) for i, score in ranking[:settings.top_k]]
+        hits = []
+        for index, score in ranking[:settings.top_k]:
+            hit = dict(self.rows[index], score=score)
+            if settings.strategy == "function":
+                parts = self.function_features[2].get(index, [])
+                if len(parts) > 1:
+                    hit["parts"] = parts
+            hits.append(hit)
+        return hits

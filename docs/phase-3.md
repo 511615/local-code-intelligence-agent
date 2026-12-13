@@ -28,13 +28,13 @@ CUDA Toolkit 12.5 已安装，本机 CUDA 推理包及模型均在。使用 RTX 
 
 ## 本机启动
 
-在项目根安装依赖并准备 [BGE 制品](phase-2.md) 和 [CUDA 推理制品](phase-0.md)。以下命令使用两个 PowerShell 窗口。复制配置到 configs/local.toml 后可修改端口。推理及应用均绑定本机回环。
+在项目根安装依赖并准备 [BGE 制品](phase-2.md)。默认配置使用 vLLM，按 [INT8 预填充](inference-optimization.md#冷输入预填充优化) 准备 WSL 环境、量化模型与 worker。在第一个窗口的 WSL 中运行 `bash ~/lcia-runtime/serve_vllm.sh --compact-prefill`。推理及应用均绑定本机回环。
 
 ```powershell
 .venv311/Scripts/python.exe -m pip install -r requirements-qa.txt
 ```
 
-先生成一个随机推理密钥，将同一值设置到两个 PowerShell 窗口的 LCIA_INFERENCE_API_KEY 环境变量。第一个窗口启动模型。
+复现历史 llama.cpp 对照时，在 `configs/local.toml` 中将 `[inference]` 的 `engine` 设为 `"llama.cpp"`，`base_url` 设为 `"http://127.0.0.1:8080"`，给后续应用命令追加 `--config configs/local.toml`。先生成一个随机推理密钥，将同一值设置到两个 PowerShell 窗口的 LCIA_INFERENCE_API_KEY 环境变量。第一个窗口启动模型。
 
 ```powershell
 $engine = 'D:/local-code-intelligence-agent'

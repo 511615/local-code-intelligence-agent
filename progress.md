@@ -387,3 +387,5 @@
 新增 `--compact-eager` 和多轮汇总工具。三次独立启动各完成 51 条计时请求，脚本拒绝上轮中断报告。八路中位吞吐 131.54 token/s。源码抽查 8/10，84 项单元测试通过。冷首字未达目标，见 [复测与复跑](docs/inference-optimization.md#重启复跑)。
 
 2026-12-13 新增 --compact-prefill、GPU 转换回归检查与复跑说明。84 项单测及 GPU 位序对照通过，三次独立启动完成 153/153，源码抽查 9/10。详见 [冷输入预填充优化](docs/inference-optimization.md#冷输入预填充优化)。
+
+2026-12-14 默认切换 vLLM。完成函数检索、两轮选择、快照回读及抽样复跑。86 项单测通过，真实 CLI 定位到 StringMerger._merge_string_group，ask 返回带引用答案。复核结束后关闭本轮长上下文服务。 [抽样结果与复跑](docs/repoqa-generation.md#函数定位复核)

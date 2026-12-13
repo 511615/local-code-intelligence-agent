@@ -168,7 +168,7 @@ Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'tr -d "\r" > ~/lcia-ru
 
 ## 2026-12-13 vLLM 低显存实验档
 
-目标是同一配置下超过上表 llama.cpp 的全部指标。吞吐和整卡峰值达到目标，冷首字、主存余量和重启稳定性仍待解决。产品继续默认使用 llama.cpp。
+目标是同一配置下超过上表 llama.cpp 的全部指标。吞吐和整卡峰值达到目标，冷首字、主存余量和重启稳定性仍待解决。该阶段使用 llama.cpp 作为默认引擎。
 
 ### 改动和代价
 
@@ -222,7 +222,7 @@ Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'cd ~/lcia-runtime && t
 
 ## 2026-12-13 重启稳定性和冷首字复测
 
-`CUDA_LAUNCH_BLOCKING=1` 配合 `--compact` 在首个单路档复现非法指令，栈定位至 `entry.cudagraph.replay()`。此前错误在结果复制时暴露。图内具体出错的内核仍待定位。新增 `--compact-eager` 通过 `--enforce-eager` 绕开图回放，保留 INT4 词表和输出层、Flash Attention、异步调度、1024 批次和 FP16 KV。此选项适用于本机排障和重复短测。产品默认引擎仍为 llama.cpp。
+`CUDA_LAUNCH_BLOCKING=1` 配合 `--compact` 在首个单路档复现非法指令，栈定位至 `entry.cudagraph.replay()`。此前错误在结果复制时暴露。图内具体出错的内核仍待定位。新增 `--compact-eager` 通过 `--enforce-eager` 绕开图回放，保留 INT4 词表和输出层、Flash Attention、异步调度、1024 批次和 FP16 KV。此选项适用于本机排障和重复短测。该阶段默认使用 llama.cpp。
 
 ### 对照与代价
 
@@ -281,3 +281,5 @@ foreach ($file in 'coder_worker.py','prefill_worker.py','quantize_vllm_head.py',
 }
 wsl -e bash -lc 'cd ~/lcia-runtime && env/bin/python check_prefill.py && exec bash serve_vllm.sh --compact-prefill'
 ```
+
+2026-12-14 应用示例与 RepoQA 配对脚本默认使用 vLLM。函数定位复核使用同一预填充实现，切换到单并发长上下文参数，见 [评测配置](repoqa-generation.md#函数定位复核)。
