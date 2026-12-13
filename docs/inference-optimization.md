@@ -219,3 +219,38 @@ Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'cd ~/lcia-runtime && t
 ```
 
 补充排查中，移除异步调度后在单路阶段再次出现 CUDA 非法指令（WSL sync.log）。错误在采样结果复制时暴露，仍需定位触发错误的 GPU 内核。
+
+## 2026-12-13 重启稳定性和冷首字复测
+
+`CUDA_LAUNCH_BLOCKING=1` 配合 `--compact` 在首个单路档复现非法指令，栈定位至 `entry.cudagraph.replay()`。此前错误在结果复制时暴露。图内具体出错的内核仍待定位。新增 `--compact-eager` 通过 `--enforce-eager` 绕开图回放，保留 INT4 词表和输出层、Flash Attention、异步调度、1024 批次和 FP16 KV。此选项适用于本机排障和重复短测。产品默认引擎仍为 llama.cpp。
+
+### 对照与代价
+
+先筛选配置，各项各跑一轮。关闭图回放的 1024 批次短首字 371 ms，长首字 1018 ms，八路 138.91 token/s。512 批次对应 315 ms、1006 ms、129.18 token/s。保留图回放改用 Triton 注意力为 349 ms、1071 ms、138.33 token/s。保留图回放并提前加载 CUDA 模块为 334 ms、1055 ms、136.46 token/s。关闭图回放并开启同步诊断时单路解码只有 21.52 token/s，同步诊断仅用于定位。筛选数据单独保存。
+
+固定 `--compact-eager` 1024 批次，连续独立启动三个服务进程，每次从空缓存开始，预热后运行 `--eight`，每档三轮，每条生成 64 token。下表吞吐单位 token/s，首字单位 ms，显存与主存单位 MiB。
+
+| 启动 | 计时完成 | 单路解码 | 单 / 双 / 四 / 八路吞吐 | 短 / 长首字 | 共享首字 | 整卡峰值 | 最低可用主存 |
+|---|---:|---:|---|---|---:|---:|---:|
+| 1 | 51/51 | 47.83 | 38.37 / 64.98 / 99.01 / 131.54 | 350 / 1088 | 58 | 6414 | 1031 |
+| 2 | 51/51 | 45.80 | 37.26 / 62.01 / 96.02 / 130.86 | 355 / 1106 | 62 | 6561 | 1383 |
+| 3 | 51/51 | 47.80 | 38.64 / 65.52 / 101.70 / 137.06 | 336 / 1040 | 55 | 6391 | 1064 |
+
+三次均完成，八路端到端 P50 为 3.70–3.88 秒，P95 为 3.73–3.95 秒。八路吞吐中位数 131.54，较历史 llama.cpp 独立八路 125.98 高 4.4%，较上一阶段 compact 成功轮次约 142 低约 7.4%。两端量化和上下文容量不同。双路第二次略低于历史基线。冷首字中位数 350/1088 ms，仍落后历史 259/853 ms。主存余量偏低，三次短测仅验证了这一负载的重复启动表现。
+
+第三次之后执行 `python -m scripts.check_coder`，10 次中 8 次答案与引用符合预期，GPU 查询超时问题缺引用，填充上限问题输出截断。服务压测成功率与源码质量单独记录。保留 80 道留出题。
+
+### 重启复跑
+
+按上文准备权重和 Worker。每轮启动前停止上一服务，项目根目录执行以下命令。等待 `Application startup complete`，另开终端执行压测，输出文件依次换为 `repeat1.json`、`repeat2.json`、`repeat3.json`。本机记录位于 `artifacts/inference-optimization/`，服务日志在 WSL `~/lcia-runtime/repeat*.log`。
+
+```powershell
+Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'cd ~/lcia-runtime && tr -d "\r" > next.sh && exec bash next.sh --compact-eager'
+```
+
+```powershell
+./.venv311/Scripts/python.exe scripts/bench_serving.py 18542 repeat1.json --eight
+./.venv311/Scripts/python.exe scripts/summarize_serving.py repeat1.json repeat2.json repeat3.json
+```
+
+汇总工具按每次运行计算指标，再取各次中位数。工具核对轮数、并发宽度、输入输出 token 数并拒绝重复数据。进程独立性由启动日志核实。保留失败报告，避免只统计成功启动。

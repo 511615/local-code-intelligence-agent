@@ -6,7 +6,7 @@
 
 ## Next Step
 
-当前优先推进 [本地推理优化](docs/inference-optimization.md)：vLLM 低显存实验档已完成短测。下一步优先定位重启后的 CUDA 非法指令，复测冷首字、主存余量与源码引用质量，稳定后再评估切换。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
+当前优先推进 [本地推理优化](docs/inference-optimization.md)：vLLM 关闭图回放后通过三次重启短测。下一步定位图内故障内核、优化冷输入预填充并复核主存余量和长时稳定性。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
 
 ## Current Phase
 
