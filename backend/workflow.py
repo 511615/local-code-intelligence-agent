@@ -90,7 +90,8 @@ def request_parameters(database, config, path, symbol, question, definition_line
         "top_k": settings.top_k, "inference": {key: inference[key] for key in (
             "base_url", "request_timeout_seconds", "max_input_tokens", "max_output_tokens",
             "context_tokens", "parallel",
-        )},
+            "engine",
+        ) if key in inference},
     }
 
 
@@ -220,7 +221,9 @@ def generate_step(database, request, collected):
     rows = [evidence_row(database, item["id"], version, deadline) for item in collected["candidates"]]
     question = (f"Explain the statically supported behavior of {request['symbol']} in {request['path']}. "
                 f"Answer this user question in its language: {request['question']}")
-    return asyncio.run(answer_candidates(question, rows, version, inference_config(request["inference"])))
+    settings = request["inference"]
+    return asyncio.run(answer_candidates(question, rows, version, inference_config(settings),
+                                         engine=settings.get("engine", "llama.cpp")))
 
 
 def execute_step(database, state, name):

@@ -38,7 +38,7 @@ KV cache 量化的收益和质量损失都必须实测。不同 cache 精度的�
 
 以 vLLM 作为主流框架候选，与当前 llama.cpp 服务对照。先确认本机的 Linux/WSL2、CUDA、驱动、显存和依赖条件，再决定是否安装及运行。
 
-本机已有 WSL2 Ubuntu 24.04.5 和 GPU 透传，但尚未安装 vLLM。vLLM 官方要求 Linux 环境，Windows 需通过 WSL 使用。当前官方文档将 GGUF 支持标为高度实验性并说明需要额外插件。用现有 GGUF 做出来的结果只能作为实验，不可代表常规 vLLM 服务部署。正式比较应优先为同一基础模型准备 vLLM 常用的 Hugging Face 权重量化制品。
+本机已在 WSL2 Ubuntu 24.04.5 安装 vLLM，使用同一基础模型的 AWQ 权重。详见下方服务栈对照。
 
 对照时固定基础模型、提示、tokenizer、输入输出长度、采样参数与请求负载。当前 llama.cpp GGUF Q4_K_M 与 vLLM 的 Hugging Face 量化制品并非同一权重文件。若无法在两边使用等价权重量化，应把结果标记为“服务栈对照”，清楚列出模型文件及量化差异，不能宣称差值只来自推理框架。
 
@@ -121,14 +121,44 @@ $model = 'D:/local-code-intelligence-agent/models/qwen2.5-coder-7b-instruct-q4_k
 
 原始请求、资源曲线及配置留在本机忽略目录 `artifacts/inference-optimization/`。当前可以把 Q8_0 + Flash Attention on 保留为候选低显存配置，不能宣传为显著提速或稳定解决了系统内存压力。下一步先复核 16K 长上下文资源边界，再完成并发档位测试。
 
-### vLLM 可行性
+### vLLM 服务栈对照（2026-12-13）
 
-本机已有 WSL2 Ubuntu 24.04.5 与 GPU 透传，但其 Python 环境未安装 pip，vLLM 尚未安装。vLLM 官方要求 Linux，Windows 路径需通过 WSL。当前 GGUF 支持仍属高度实验性，直接用现有 GGUF 的测试不能作为主流 HF 模型部署的代表成绩。vLLM 对照转入独立后续切片，准备 HF 量化制品并记录权重量化差异后再做。
+本机 WSL2 Python 3.12、vLLM 0.11.2、PyTorch 2.9.0、Transformers 4.57.6。ModelScope `Qwen/Qwen2.5-Coder-7B-Instruct-AWQ` 下载文件按仓库清单逐一核验 SHA-256。两个 safetensors 分片对应 `ea9e445f06bb3f74ba7e3c69f54540645772520e`。AWQ Marlin 权重加载占约 5.20 GiB。FP16 KV 固定 256 MiB，日志可用 4672 token，由所有序列共享。单请求上限 4096。
+
+Windows 客户端通过 `/v1/completions` 流式请求，两套服务分开运行。预热一次，每档三轮，短输入 493 token，固定输出 64 token，温度 0。总吞吐用所有输出除以各轮墙钟时间之和。首字计到首个非空文本，解码估算为 63 除以首字到流结束的秒数。表中延迟用中位数。各行是单次分时实验，存在机器负载波动。
+
+| 服务 | 单路解码 token/s | 1 / 2 / 4 路总吞吐 token/s | 短输入首字 ms | 1693 token 首字 ms | 整卡峰值 MiB | 主存最低可用 MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| llama.cpp 四槽 512/512 | 42.91 | 36.90 / 62.21 / 92.52 | 259 | 853 | 6457 | 2955 |
+| vLLM eager 512 | 40.09 | 33.24 / 54.06 / 77.75 | 348 | 1170 | 7655 | 454 |
+| vLLM 解码图 512 | 42.01 | 34.61 / 59.96 / 95.40 | 338 | 1011 | 7581 | 904 |
+| vLLM 解码图、异步调度 1024，四槽 | 43.47 | 35.70 / 62.11 / 96.00 | 338 | 1026 | 7634 | 633 |
+| vLLM 解码图、异步调度 1024，八槽 | 41.83 | 34.47 / 58.89 / 91.99 | 341 | 1051 | 7606 | 675 |
+
+四槽 vLLM 调优前后吞吐增加 23.5%。解码图仅捕获 1、2、4 路，八槽另捕获 8 路。分块预填充、自动前缀缓存和 Flash Attention 开启。eager 采用默认 swap，后续为 0。异步调度与批次同时变化，无法拆分各自贡献。首次读入和显存仍由 llama.cpp 占优。
+
+八路同时请求各完成 24 次。vLLM 吞吐 127.64 token/s，P50/P95 为 3.97/4.02 秒。llama.cpp 改用八槽和 `--kv-unified`，单独运行八路一档为 125.98 token/s，P50 为 3.96 秒。约 1.3% 差距不足以认定领先。llama.cpp 四槽首次和八槽混合流程均在四路阶段出现 CUDA illegal memory access，四槽重跑完成，八槽单测成功。两边预热历史不同。上轮 96.68 使用原生接口，单独列示。产品仍串行处理问答。
+
+共享 1689 token 前缀负载仅改变尾部函数名。八槽 vLLM 三次首字为 1040、41、62 ms，四槽 llama.cpp 为 849、459、48 ms。项目 vLLM 入口把证据放在问题前，直接调用 `/tokenize` 生成带聊天模板的 token，按原预算送入生成接口。以 `scripts/phase0_smoke.py` 前 4300 字符作为证据，依次询问 GPU 查询程序、采样间隔、重复首问，八槽首字为 1118、115、74 ms。均正确引用 E1，答案依次为 nvidia-smi、0.2 秒、nvidia-smi。首字从生成请求发出起算。抽查仅含两道独立问题。
+
+FP8 KV 可容纳 9360 token。FlashInfer 缺 Linux nvcc，Triton 动态缩放触发 q_scale 断言。Triton 固定缩放跑通 5971 token 和八路短测，但上述三次抽查均缺有效引用，淘汰。FP16 352 MiB、6144 上下文和 512 批次的组合在双路触发 CUDA illegal instruction，淘汰。原始记录在 `artifacts/inference-optimization/` 和 WSL `~/lcia-runtime/`。
+
+### 复跑与接入
+
+WSL 目录 `~/lcia-runtime` 下使用 `uv venv --python 3.12 env` 和 `uv pip install --python env/bin/python vllm==0.11.2`，模型放在 `coder7b/`。本机已完成安装。项目根目录用 PowerShell 启动八槽服务。
+
+```powershell
+Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'tr -d "\r" > ~/lcia-runtime/serve.sh && exec bash ~/lcia-runtime/serve.sh'
+```
+
+另开终端运行 `./.venv311/Scripts/python.exe scripts/bench_serving.py 18542 vllm.json --eight`，输出路径需为新文件。四槽复跑时把启动脚本的 `--max-num-seqs` 改为 4，捕获列表改为 `[1,2,4]`，压测省略 `--eight`。对照用上文 llama.cpp 四槽启动命令追加 `--alias coder --port 18541`，压测端口改成 18541。切换服务前先停止前一套。
+
+在本地 TOML 的 `[inference]` 下设置 `engine = "vllm"`、`base_url = "http://127.0.0.1:18542"`、`parallel = 1`、`context_tokens = 4096`、`max_input_tokens = 3072`、`max_output_tokens = 512`。未指定引擎时使用 llama.cpp。多步任务保存引擎选择，恢复时需启动对应服务。
 
 ## 后续待办
 
 - 使用 Black 和 Marshmallow 少量开发题诊断 RAG 未召回和证据预算问题。
-- 按 vLLM 可行性核查结果完成主流框架服务对照。
+- 复核更长时间的混合请求稳定性及首次读入延迟。
 - 视 KV cache 与服务对照结果，扩展并发和更长上下文的稳定性矩阵。
 
 ## 参考

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -eu
+cd "${LCIA_RUNTIME:-$HOME/lcia-runtime}"
+export HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 OMP_NUM_THREADS=2
+exec env/bin/vllm serve ./coder7b \
+    --served-model-name coder --host 127.0.0.1 --port 18542 \
+    --max-model-len 4096 --max-num-seqs 8 --max-num-batched-tokens "${BATCH_TOKENS:-1024}" \
+    --gpu-memory-utilization 0.74 --kv-cache-memory-bytes 268435456 --async-scheduling \
+    --enable-prefix-caching --dtype half --quantization awq_marlin --swap-space 0 \
+    --compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4,8]}' \
+    "$@"

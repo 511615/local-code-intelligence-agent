@@ -10,6 +10,25 @@ from backend.answer import (
 
 
 class AnswerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_vllm_requires_stop_and_matching_token_usage(self):
+        for reason, size in (("stop", 2), ("length", 2), ("stop", 3)):
+            def handle(request):
+                self.assertEqual(request.url.path, "/v1/completions")
+                self.assertEqual(json.loads(request.content)["prompt"], [1, 2])
+                frames = [{"choices": [{"text": "8 [E1]", "finish_reason": reason}]},
+                          {"choices": [], "usage": {"prompt_tokens": size, "completion_tokens": 4}}]
+                body = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+                return httpx.Response(200, text=body + "data: [DONE]\n\n")
+
+            async with httpx.AsyncClient(base_url="http://127.0.0.1",
+                                         transport=httpx.MockTransport(handle)) as client:
+                result = completion(client, [1, 2], 5, None, engine="vllm")
+                if reason == "stop" and size == 2:
+                    self.assertEqual((await result)[:2], ("8 [E1]", 4))
+                else:
+                    with self.assertRaises(InferenceError):
+                        await result
+
     async def test_budget_uses_rendered_prompt_and_preserves_small_evidence(self):
         async def count(http, question, evidence):
             return [1] * (2 + sum(len(item["source"]) for item in evidence))

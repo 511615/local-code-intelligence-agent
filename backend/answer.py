@@ -32,8 +32,12 @@ class TransientInferenceError(InferenceError):
     pass
 
 
-async def tokenize(http, question, evidence, history=None, *, system=SYSTEM):
-    payload = {"question": question, "evidence": evidence}
+async def tokenize(http, question, evidence, history=None, *, system=SYSTEM, engine="llama.cpp"):
+    # Keep identical evidence in full prefix blocks across different questions.
+    if engine == "vllm":
+        payload = {"evidence": evidence, "question": question}
+    else:
+        payload = {"question": question, "evidence": evidence}
     if history is not None:
         payload["history"] = history
     data = json.dumps(payload, ensure_ascii=False)
@@ -46,13 +50,16 @@ async def tokenize(http, question, evidence, history=None, *, system=SYSTEM):
         "Example format: The value is returned unchanged. [E1] [E2]\n"
         "If the code cannot answer the question, reply only INSUFFICIENT."
     )
-    response = await http.post("/apply-template", json={"messages": [
+    messages = [
         {"role": "system", "content": system}, {"role": "user", "content": data},
-    ]})
-    response.raise_for_status()
-    response = await http.post("/tokenize", json={
-        "content": response.json()["prompt"], "add_special": True, "parse_special": True,
-    })
+    ]
+    if engine == "vllm":
+        body = {"model": "coder", "messages": messages, "add_generation_prompt": True}
+    else:
+        response = await http.post("/apply-template", json={"messages": messages})
+        response.raise_for_status()
+        body = {"content": response.json()["prompt"], "add_special": True, "parse_special": True}
+    response = await http.post("/tokenize", json=body)
     response.raise_for_status()
     tokens = response.json()["tokens"]
     if not isinstance(tokens, list) or not tokens or any(type(i) is not int or i < 0 for i in tokens):
@@ -61,8 +68,10 @@ async def tokenize(http, question, evidence, history=None, *, system=SYSTEM):
 
 
 async def prepare_prompt(http, question, candidates, budget, history=None, history_budget=256, *,
-                         history_fallbacks=None, system=None):
+                         history_fallbacks=None, system=None, engine="llama.cpp"):
     encode = tokenize if system is None else partial(tokenize, system=system)
+    if engine == "vllm":
+        encode = partial(encode, engine=engine)
     evidence = {}
     context = []
     tokens = await encode(http, question, context)
@@ -94,28 +103,49 @@ async def prepare_prompt(http, question, candidates, budget, history=None, histo
     return tokens, evidence, history_status
 
 
-async def completion(http, tokens, budget, on_delta):
+async def completion(http, tokens, budget, on_delta, *, engine="llama.cpp"):
     fragments = []
     first = None
     start = perf_counter()
-    payload = {"prompt": tokens, "stream": True, "cache_prompt": False,
-               "temperature": 0, "n_predict": budget}
-    async with http.stream("POST", "/completion", json=payload) as response:
+    payload = {"prompt": tokens, "stream": True, "temperature": 0}
+    if engine == "vllm":
+        endpoint = "/v1/completions"
+        payload.update(model="coder", max_tokens=budget, stream_options={"include_usage": True})
+        finished = False
+        usage = {}
+    else:
+        endpoint = "/completion"
+        payload.update(cache_prompt=False, n_predict=budget)
+    async with http.stream("POST", endpoint, json=payload) as response:
         response.raise_for_status()
         async for line in response.aiter_lines():
             if not line.startswith("data: "):
                 continue
+            if engine == "vllm" and line[6:].strip() == "[DONE]":
+                count = usage.get("completion_tokens")
+                if (not finished or usage.get("prompt_tokens") != len(tokens)
+                        or type(count) is not int or not 0 <= count <= budget):
+                    raise InferenceError("Invalid or truncated vLLM completion")
+                return "".join(fragments).strip(), count, first
             frame = json.loads(line[6:])
             if frame.get("error"):
                 raise InferenceError("Local model reported a generation error")
-            if frame.get("stop") is True:
+            if engine == "vllm":
+                usage = frame.get("usage") or usage
+                if not frame.get("choices"):
+                    continue
+                choice = frame["choices"][0]
+                finished = choice.get("finish_reason") == "stop"
+                delta = choice["text"]
+            elif frame.get("stop") is True:
                 count = frame.get("tokens_predicted")
                 if (frame.get("truncated") or frame.get("stop_type") == "limit"
                         or frame.get("tokens_evaluated") != len(tokens)
                         or type(count) is not int or not 0 <= count <= budget):
                     raise InferenceError("Local model did not complete within the configured budgets")
                 return "".join(fragments).strip(), count, first
-            delta = frame.get("content")
+            else:
+                delta = frame.get("content")
             if not isinstance(delta, str):
                 raise InferenceError("Invalid output fragment from local model")
             if delta:
@@ -202,6 +232,8 @@ def names_another_symbol(question, candidates, references):
 
 
 def inference_config(settings):
+    if settings.get("engine", "llama.cpp") not in ("llama.cpp", "vllm"):
+        raise ValueError("Unknown inference engine")
     base_url = settings["base_url"]
     url = urlsplit(base_url)
     if (url.scheme != "http" or url.hostname not in {"127.0.0.1", "::1"}
@@ -267,7 +299,8 @@ async def ask(database, question, config, version=None, *, on_delta=None, trace=
         raise
     result = await answer_candidates(question, candidates, version,
                                      (base_url, timeout, input_budget, output_budget),
-                                     on_delta=on_delta, history=None if switched else history)
+                                     on_delta=on_delta, history=None if switched else history,
+                                     engine=config["inference"].get("engine", "llama.cpp"))
     if switched:
         result["history_context"] = "topic_changed"
     prompt_ids = result.pop("prompt_evidence_ids")
@@ -284,7 +317,7 @@ def validate_question(question):
 
 
 async def answer_candidates(question, candidates, version, limits, *, on_delta=None,
-                            history=None, history_fallbacks=None, system=None):
+                            history=None, history_fallbacks=None, system=None, engine="llama.cpp"):
     """Generate from ordered, already selected evidence without performing retrieval."""
     start = perf_counter()
     base_url, timeout, input_budget, output_budget = limits
@@ -300,11 +333,11 @@ async def answer_candidates(question, candidates, version, limits, *, on_delta=N
                 ) as http:
                     tokens, evidence, history_status = await prepare_prompt(
                         http, question, candidates, input_budget, history=history,
-                        history_fallbacks=history_fallbacks, system=system,
+                        history_fallbacks=history_fallbacks, system=system, engine=engine,
                     )
                     if evidence:
                         output, output_count, first = await completion(
-                            http, tokens, output_budget, on_delta,
+                            http, tokens, output_budget, on_delta, engine=engine,
                         )
         except (TimeoutError, httpx.TimeoutException) as error:
             raise TransientInferenceError("Local question timed out") from error
@@ -316,7 +349,8 @@ async def answer_candidates(question, candidates, version, limits, *, on_delta=N
     return {
         "status": "answered" if references else "insufficient_evidence",
         "answer": answer, "references": references, "version": version,
-        "prompt_version": "grounded-v5-history" if history_status != "omitted" else "grounded-v4",
+        "prompt_version": ("grounded-v5-history" if history_status != "omitted" else "grounded-v4")
+                          + ("-evidence-first" if engine == "vllm" else ""),
         **({"history_context": history_status} if history is not None else {}),
         "prompt_evidence_ids": [row["id"] for row in evidence.values()],
         "input_tokens": len(tokens) if evidence else 0, "output_tokens": output_count,

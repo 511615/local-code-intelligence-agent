@@ -93,3 +93,5 @@ Phase 0 记录电源模式、后台占用、推理后端版本与日志、模型
 - 用原 GGUF 直接测试 vLLM 不能当作主流 HF 模型部署的代表结果。换成 HF 量化权重会同时改变推理框架和模型量化制品。应在后续独立工作包中准备 vLLM 常规模型制品并明确对照限制，不把本小时的 llama.cpp KV cache 实验与框架对比混淆。
 - 一小时内先在同一 llama.cpp CUDA 构建与固定输入上比较 F16/Q8_0 KV cache 和 Flash Attention。使用 6,000 token 合成输入、8K context、单并发、3 次重复；合成负载只验证容量和延迟，不能替代 RepoQA 质量测试。
 - 来源：vLLM GPU 安装 https://docs.vllm.ai/en/latest/getting_started/installation/gpu/；vLLM GGUF 支持 https://docs.vllm.ai/en/latest/features/quantization/gguf/。
+
+后续实测已在 WSL 装好 vLLM 与 7B AWQ。FP16 KV 256 MiB 适合本次短测。整卡峰值约 7.6 GiB 以下，首次读入慢于 llama.cpp。相同证据先于问题可复用缓存。详见 [推理优化](docs/inference-optimization.md)。
