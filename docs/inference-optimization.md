@@ -254,3 +254,30 @@ Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'cd ~/lcia-runtime && t
 ```
 
 汇总工具按每次运行计算指标，再取各次中位数。工具核对轮数、并发宽度、输入输出 token 数并拒绝重复数据。进程独立性由启动日志核实。保留失败报告，避免只统计成功启动。
+
+## 冷输入预填充优化
+
+2026-12-13 在 RTX 4060 Laptop 上增加可选 `--compact-prefill`。本次将短、长冷首字中位数相对历史 llama.cpp 各降低至少 15% 设为工程目标。每轮预热服务后，使用首块不同的 493 和 1693 token 输入，各发三次，固定输出 64 token，从客户端发出请求计至首段非空文本。共享前缀另测。三次独立启动共 153/153 个计时请求完成。
+
+| 轮次 | 短 / 长首字 ms | 解码 token/s | 1 / 2 / 4 / 8 路吞吐 token/s | 共享首字 ms | 整卡峰值 / 主存最低可用 MiB |
+|---|---:|---:|---:|---:|---:|
+| 1 | 221.90 / 532.24 | 46.22 | 40.73 / 74.30 / 125.05 / 192.43 | 62.32 | 6977 / 2292 |
+| 2 | 205.85 / 506.55 | 47.91 | 42.04 / 75.78 / 129.85 / 197.75 | 66.30 | 6989 / 1462 |
+| 3 | 203.46 / 513.00 | 48.62 | 42.59 / 77.10 / 132.94 / 203.76 | 47.21 | 6850 / 1270 |
+
+两档中位数 205.85 / 513.00 ms，相比历史 259 / 853 ms 降低 20.5% / 39.9%。第一轮短输入降幅 14.3%。llama.cpp 使用 Q4_K_M，vLLM 使用同基础模型的 AWQ 和自定义量化头，比较范围为本机服务栈。相对上轮 compact-eager，解码从 47.80 到 47.91，八路从 131.54 到 197.75，热首字从 58 增至 62.32 ms，最高整卡占用增加 428 MiB。启用解码图的实验前两轮短首字 204 / 206 ms，第三轮 CUDA 非法指令中断，最终配置关闭图回放。
+
+`PrefillWorker` 在加载时计算逐输出通道缩放。Triton 每块处理同组的八个 Marlin tile，按需把 INT4 解包、去零点、缩放、转置并转换到 INT8。二维线性层输入达到 256 行时调用逐行动态激活量化和 CUTLASS INT8 乘法，包含混合批中的解码行。小批次沿用 Marlin。批次上限调至 1792，让单条长输入可一次处理。各改动收益按组合报告。
+
+GPU 随机矩阵转换与独立未打包参考逐项相符。首版随机矩阵相对 Marlin 的输出误差最高约 2.9%，超过之前 1% 的数值等价检查线。最终版源码抽查 10 次中 9 次回答带引用且内容符合源码（含一道重复题），GPU 超时问题返回空答案。该实验档仍需扩大质量验证。三轮短测只覆盖上述负载。
+
+### 复跑预填充实验
+
+按前文准备 vLLM 0.11.2 和 coder7b-head4 后，在项目根目录运行。每次重启分别用上文的 `bench_serving.py --eight` 和 `summarize_serving.py`，本机报告在 `artifacts/inference-optimization/prefill1.json` 至 `prefill3.json`。另用 `python -m scripts.check_coder` 抽查。
+
+```powershell
+foreach ($file in 'coder_worker.py','prefill_worker.py','quantize_vllm_head.py','check_prefill.py','serve_vllm.sh') {
+    Get-Content -Raw "scripts/$file" | wsl -e bash -lc "cd ~/lcia-runtime && tr -d '\r' > $file"
+}
+wsl -e bash -lc 'cd ~/lcia-runtime && env/bin/python check_prefill.py && exec bash serve_vllm.sh --compact-prefill'
+```
