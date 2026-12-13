@@ -6,7 +6,7 @@
 
 ## Next Step
 
-当前优先推进 [本地推理优化](docs/inference-optimization.md)：先用已验证的 llama.cpp CUDA 基线建立可重复的延迟、吞吐、显存、内存和质量记录，比较 KV cache 与服务配置，再评估主流框架 vLLM 在本机的可运行性和对照边界。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
+当前优先推进 [本地推理优化](docs/inference-optimization.md)：vLLM 低显存实验档已完成短测。下一步优先定位重启后的 CUDA 非法指令，复测冷首字、主存余量与源码引用质量，稳定后再评估切换。RAG 检索与上下文优化暂列待办，RepoQA 的 80 道留出题继续冻结，不用于调参。
 
 ## Current Phase
 

@@ -165,3 +165,57 @@ Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'tr -d "\r" > ~/lcia-ru
 
 - [vLLM GPU 安装与 Windows/WSL 要求](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/)
 - [vLLM GGUF 支持说明](https://docs.vllm.ai/en/latest/features/quantization/gguf/)
+
+## 2026-12-13 vLLM 低显存实验档
+
+目标是同一配置下超过上表 llama.cpp 的全部指标。吞吐和整卡峰值达到目标，冷首字、主存余量和重启稳定性仍待解决。产品继续默认使用 llama.cpp。
+
+### 改动和代价
+
+- 采用原 7B AWQ 主干。`quantize_vllm_head.py` 将独立输出层按 128 个输入特征分组，使用非对称 4 位舍入和 AWQ GEMM 通道排列。输出层没有经过激活校准。模型加载占用从 5.2039 降至 4.4521 GiB，单路解码 52.52 token/s，八路吞吐 142.15 token/s。每次生成读取的输出层权重更少。
+- vLLM 0.11.2 的 Marlin 检查要求词表投影提供线性层尺寸。自定义单卡 Worker 仅在加载过程中补齐尺寸属性，并替换 Qwen2 输入词表。按行 INT8 版本加载占用 3.9453 GiB，八路吞吐 142.25。最终版每 32 个数共享一个 FP16 缩放系数，两个 4 位值装入一字节，只展开请求用到的词表行，加载占用 3.7221 GiB，较原版降低 28.5%。额外量化带来精度风险。
+- 加载后对本模型分片调用 `POSIX_FADV_DONTNEED`，让 WSL 有机会归还文件缓存。手动验证时 Linux 缓存从 5483 降至 994 MiB。Windows 回收时间波动，重新加载可能更慢。
+- KV 仍为 FP16、256 MiB，共享 4672 token，单请求上限 4096。8 路短请求和 8 路满上下文的容量要求不同。产品问答仍串行。
+
+### 最终验收
+
+每次重启清空前缀状态，执行同一份 `bench_serving.py --eight`，预热后共 51 个计时请求。下表按启动顺序列出。吞吐单位 token/s，首字单位 ms，资源单位 MiB。资源采样覆盖预热和请求期，整卡包含桌面占用，加载瞬时峰值未计入。
+
+| 运行 | 单路解码 | 1 / 2 / 4 / 8 路总吞吐 | 493 / 1693 首字 | 峰值显存 | 最低可用主存 |
+|---|---:|---|---|---:|---:|
+| 历史 llama.cpp 四槽及独立八路 | 42.91 | 36.90 / 62.21 / 92.52 / 125.98 | 259 / 853 | 6457（四槽） | 2955（四槽） |
+| compact | 52.46 | 42.25 / 70.03 / 105.79 / 142.18 | 320 / 1012 | 6210 | 3513 |
+| compact2 | 失败 | 预热后单路阶段 CUDA illegal instruction | — | — | — |
+| compact3 | 51.54 | 41.07 / 65.95 / 105.93 / 141.95 | 337 / 1017 | 6142 | 1353 |
+
+两次完整运行的端到端 P50/P95（秒）如下。每个并发档三轮，小样本尾延迟仅供排查。
+
+| 运行 | 单路 | 双路 | 四路 | 八路 | 长输入 | 共享前缀首字中位数 |
+|---|---|---|---|---|---|---|
+| compact | 1.521/1.528 | 1.810/1.832 | 2.399/2.423 | 3.569/3.604 | 2.238/2.242 | 56 ms |
+| compact3 | 1.554/1.576 | 1.858/2.121 | 2.395/2.430 | 3.578/3.608 | 2.243/2.248 | 48 ms |
+
+同日追加 llama.cpp 八槽 `--kv-unified` 对照，8192 上下文，单路吞吐 34.41、36.41，双路 61.98、62.94，两次在四路遇到 CUDA 错误。原始数据在本机 `artifacts/inference-optimization/` 的 `control2.json`、`control3.json` 和 `compact*.json`，WSL `~/lcia-runtime/compact*.log` 保存服务日志。两端量化、上下文容量和操作系统不同，跨引擎结果仅代表这台机器的配置组合。
+
+固定源码检查使用 4300 字符、3072 输入预算、128 输出预算，10 次含一次重复。原版 vLLM、INT8 词表和首次 INT4 词表均有 8 次给出符合预期的答案和引用。GPU 查询超时问题缺引用，填充上限问题未正常结束。重启后 INT4 有 9 次带引用，最后一题将整体输入阈值解释成填充上限，仍需人工复核。样本只覆盖一个文件，无法推断整体准确率。未运行 RepoQA 留出集。
+
+筛选中，Triton 解包后调用 FP16 矩阵乘法，四种尺寸中两种与 Marlin 的相对误差超过 1%，长首字 1201 ms，淘汰。2048 批次配合原子累加时出现 CUDA 非法指令，单独 2048 批次长首字 1012 ms。完整 CUDA Graph 长首字 1051 ms。最终沿用 1024 批次和仅解码图。不同组合都出现过 CUDA 错误，根因待定位。
+
+### 复跑低显存档
+
+沿用上文 WSL 环境。第一次在项目根目录执行转换，已有 `coder7b-head4` 时跳过第一条。新目录通过符号链接复用原模型第一分片，需保留 `coder7b`。转换拒绝覆盖已有目录。
+
+```powershell
+Get-Content -Raw scripts/quantize_vllm_head.py | wsl -e bash -lc 'cd ~/lcia-runtime && tr -d "\r" > head4.py && env/bin/python head4.py'
+Get-Content -Raw scripts/coder_worker.py | wsl -e bash -lc 'cd ~/lcia-runtime && tr -d "\r" > coder_worker.py'
+Get-Content -Raw scripts/serve_vllm.sh | wsl -e bash -lc 'cd ~/lcia-runtime && tr -d "\r" > serve.sh && exec bash serve.sh --compact'
+```
+
+等到 `Application startup complete` 后在第二个终端执行。检查脚本逐项输出问题、答案和首字毫秒，缺引用或生成失败返回非零，答案语义需人工检查。去掉 `--compact` 可加载原版。
+
+```powershell
+./.venv311/Scripts/python.exe scripts/bench_serving.py 18542 compact-run.json --eight
+./.venv311/Scripts/python.exe -m scripts.check_coder
+```
+
+补充排查中，移除异步调度后在单路阶段再次出现 CUDA 非法指令（WSL sync.log）。错误在采样结果复制时暴露，仍需定位触发错误的 GPU 内核。
