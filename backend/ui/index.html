@@ -9,35 +9,35 @@
   <script defer src="/assets/app.js"></script>
 </head>
 <body>
+<header>
+  <h1><i aria-hidden="true"></i>CODE AGENT<span>.</span></h1>
+  <nav><button id="chat-tab" aria-pressed="true">仓库问答</button><button id="test-tab" aria-pressed="false" hidden>隔离测试</button></nav>
+  <span class="local">LOCAL</span>
+</header>
 <main>
-  <header>
-    <h1>本地代码问答</h1>
-    <div class="repository">
-      <div><strong id="repository"></strong><p id="snapshot" role="status"></p></div>
-      <button id="index" type="button" disabled>导入仓库</button>
-    </div>
-  </header>
-  <form id="ask">
-    <label for="question">关于这个仓库，你想了解什么？</label>
-    <textarea id="question" maxlength="8192" rows="4" required></textarea>
-    <div id="followup" hidden>
-      <p id="followup-question" role="status"></p>
-      <button id="followup-clear" type="button">取消追问来源</button>
-    </div>
-    <div class="actions">
-      <button id="submit" disabled>提问</button>
-      <button type="button" id="cancel" hidden>停止生成</button>
-    </div>
-  </form>
-  <p id="status" role="status"></p>
+  <aside>
+    <h2>当前仓库</h2>
+    <strong id="repository"></strong>
+    <p id="snapshot" role="status"></p>
+    <div class="counts"><div><b id="files">—</b>文件</div><div><b id="chunks">—</b>代码片段</div></div>
+    <button id="index" type="button" disabled>导入仓库</button>
   <section id="history" hidden>
     <h2>问答历史</h2>
     <p id="history-status" role="status"></p>
     <ul id="history-list"></ul>
     <button id="history-more" type="button" hidden>加载更早记录</button>
   </section>
+  </aside>
+  <article>
+   <div id="chat">
+    <section id="intro">
+      <div class="chip" aria-hidden="true"><img src="/assets/die0.webp" alt=""><img src="/assets/die1.webp" alt=""><img src="/assets/die2.webp" alt=""></div>
+      <small>PYTHON　 /　 CODE INTELLIGENCE</small>
+      <h2>从问题定位到源码<span>.</span></h2>
+      <p id="guide">导入本地 Python 仓库，建立可检索的代码索引。</p>
+    </section>
   <section id="result" hidden>
-    <h2>回答</h2>
+    <small>CODE AGENT　/　分析结果</small>
     <p id="history-question" hidden></p>
     <div id="answer"></div>
     <p id="usage"></p>
@@ -47,8 +47,23 @@
     <section id="evidence" tabindex="-1" hidden>
       <h2 id="location">源码</h2>
       <pre id="source"></pre>
+      <button type="button" id="use-source" hidden>在隔离环境中修改 ↗</button>
     </section>
   </section>
+    <p id="status" role="status"></p>
+  <form id="ask">
+    <label for="question">描述问题</label>
+    <textarea id="question" maxlength="8192" rows="2" placeholder="输入故障现象、文件名或函数名…" required></textarea>
+    <div id="followup" hidden>
+      <p id="followup-question" role="status"></p>
+      <button id="followup-clear" type="button">取消追问来源</button>
+    </div>
+    <div class="actions">
+      <kbd>Ctrl + Enter</kbd><button id="submit" disabled>开始分析　↗</button>
+      <button type="button" id="cancel" hidden>停止生成</button>
+    </div>
+  </form>
+   </div>
   <form id="test-edit" hidden>
     <h2>隔离测试</h2>
     <label for="test-path">已提交的 Python 文件</label>
@@ -59,7 +74,7 @@
     <textarea id="test-new" rows="3" maxlength="262144"></textarea>
     <button id="test-preview" type="submit">预览修改</button>
     <section id="test-review" hidden>
-      <h3>待批准的修改</h3>
+      <h3>修改差异</h3>
       <pre id="test-plan"></pre>
       <pre id="test-diff" tabindex="0"></pre>
       <button id="test-approve" type="button" disabled>批准并运行</button>
@@ -67,6 +82,26 @@
     <p id="test-status" role="status"></p>
     <pre id="test-output" tabindex="0" hidden></pre>
   </form>
+  </article>
+  <aside id="trace">
+    <section id="sandbox" hidden>
+      <h2>隔离测试 <small id="phase">编辑中</small></h2>
+      <p>在 Git HEAD 的临时副本中验证修改，运行结束后清理副本。</p>
+      <dl id="limits"></dl>
+    </section>
+    <div id="analysis">
+    <h2>执行轨迹 <small id="state">待命</small></h2>
+    <ol id="steps">
+      <li>仓库索引<p id="s0">等待导入</p></li>
+      <li>代码检索<p id="s1"></p></li>
+      <li>组装上下文<p id="s2"></p></li>
+      <li>模型推理<p id="s3"></p></li>
+      <li>源码引用<p id="s4">等待回答</p></li>
+    </ol>
+    <section id="matches" hidden><h2>候选代码 <small id="hit-count"></small></h2><ul id="hits"></ul></section>
+    </div>
+    <section id="runtime"><h2>运行配置</h2><dl><dt>检索方式</dt><dd id="strategy"></dd><dt>推理引擎</dt><dd id="engine"></dd><dt>输入上限</dt><dd id="budget"></dd></dl></section>
+  </aside>
 </main>
 </body>
 </html>

@@ -263,7 +263,8 @@ def final_answer(output, evidence):
     return output, references
 
 
-async def ask(database, question, config, version=None, *, on_delta=None, trace=None, history=None):
+async def ask(database, question, config, version=None, *, on_delta=None, trace=None, history=None,
+              on_stage=None):
     validate_question(question)
     start = perf_counter()
     base_url, timeout, input_budget, output_budget = inference_config(config["inference"])
@@ -298,9 +299,18 @@ async def ask(database, question, config, version=None, *, on_delta=None, trace=
         # Let an in-progress cache write finish before the server releases its task lock.
         await asyncio.gather(search, return_exceptions=True)
         raise
+    if on_stage:
+        await on_stage("retrieved", {
+            "elapsed_ms": (perf_counter() - start) * 1000,
+            "candidates": [
+                {field: row[field] for field in ("path", "name", "start_line", "end_line")}
+                for row in candidates
+            ],
+        })
     result = await answer_candidates(question, candidates, version,
                                      (base_url, timeout, input_budget, output_budget),
                                      on_delta=on_delta, history=None if switched else history,
+                                     on_stage=on_stage,
                                      engine=config["inference"].get("engine", "llama.cpp"))
     if switched:
         result["history_context"] = "topic_changed"
@@ -318,7 +328,8 @@ def validate_question(question):
 
 
 async def answer_candidates(question, candidates, version, limits, *, on_delta=None,
-                            history=None, history_fallbacks=None, system=None, engine="llama.cpp"):
+                            history=None, history_fallbacks=None, system=None, engine="llama.cpp",
+                            on_stage=None):
     """Generate from ordered, already selected evidence without performing retrieval."""
     start = perf_counter()
     base_url, timeout, input_budget, output_budget = limits
@@ -336,6 +347,13 @@ async def answer_candidates(question, candidates, version, limits, *, on_delta=N
                         http, question, candidates, input_budget, history=history,
                         history_fallbacks=history_fallbacks, system=system, engine=engine,
                     )
+                    if on_stage:
+                        labels = {row["id"]: label for label, row in evidence.items()}
+                        await on_stage("context", {
+                            "labels": [labels.get(row["id"]) for row in candidates],
+                            "input_tokens": len(tokens) if evidence else 0,
+                            "elapsed_ms": (perf_counter() - start) * 1000,
+                        })
                     if evidence:
                         output, output_count, first = await completion(
                             http, tokens, output_budget, on_delta, engine=engine,

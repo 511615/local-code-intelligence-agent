@@ -141,6 +141,12 @@ def create_app(repository, database, config, *, history_db=None):
     @app.get("/api/status")
     async def status():
         result = {"repository": repository.name, "snapshot": snapshot(), "busy": task_lock.locked()}
+        result["runtime"] = {
+            "strategy": config["retrieval"]["strategy"],
+            "top_k": config["retrieval"]["top_k"],
+            "engine": config["inference"].get("engine", "llama.cpp"),
+            "max_input_tokens": config["inference"]["max_input_tokens"],
+        }
         if history is not None:
             result["history_enabled"] = True
         if tests_enabled:
@@ -201,7 +207,7 @@ def create_app(repository, database, config, *, history_db=None):
                 raise HTTPException(400, str(error)) from error
 
     @app.post("/api/ask")
-    async def question(body: Question):
+    async def question(body: Question, stages: bool = False):
         if task_lock.locked():
             raise HTTPException(409, "Another task is running")
         await task_lock.acquire()
@@ -234,9 +240,14 @@ def create_app(repository, database, config, *, history_db=None):
             async def on_delta(text):
                 await queue.put({"type": "delta", "text": text})
 
+            async def on_stage(stage, details):
+                await queue.put({"type": "stage", "stage": stage, **details})
+
             async def run():
                 try:
                     ask_options = {"on_delta": on_delta}
+                    if stages:
+                        ask_options["on_stage"] = on_stage
                     if history_context is not None:
                         ask_options["history"] = history_context
                     result = await ask(database, body.question, config, version, **ask_options)
@@ -264,7 +275,7 @@ def create_app(repository, database, config, *, history_db=None):
                 while True:
                     event = await queue.get()
                     yield json.dumps(event, ensure_ascii=False) + "\n"
-                    if event["type"] != "delta":
+                    if event["type"] in ("result", "error"):
                         return
             finally:
                 task.cancel()

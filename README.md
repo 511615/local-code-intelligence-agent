@@ -2,6 +2,8 @@
 
 [GitHub 仓库](https://github.com/511615/local-code-intelligence-agent)
 
+[观看 46 秒操作演示](docs/Code-Agent.mp4) · 在示例订单仓库中定位运费边界条件，手动调整比较符并运行隔离测试。
+
 面向本地 Python Git 仓库的只读代码理解助手。Phase 0 已完成，本机已验收 4K 和 8K Vulkan GPU 推理。本机也通过 4K CUDA 对照。仓库快照、源码证据与四种检索策略可通过 CLI 使用。本地流式问答和源码跳转可通过浏览器使用。重新运行 `index` 后可用 `calls` 查询当前快照中的 Python 直接调用及调用者，也可用 `trace` 按限定深度查看已解析的调用链和对应源码证据。复用同一个索引数据库时，后续 `index` 会复用未变化文件的解析结果，向量检索会复用已计算过的相同片段向量。
 
 默认推理服务为本地 vLLM。按描述找 Python 函数时，使用 `python -m backend search INDEX.sqlite "描述" --locate`，可直接取得快照中的源码、路径、行号和证据 ID。常规问答使用 `ask`。详见 [本机启动](docs/phase-3.md#本机启动) 和 [函数定位评测](docs/repoqa-generation.md#函数定位复核)。
@@ -31,6 +33,12 @@
 启动本地模型服务后，使用 `python -m backend analyze ./data/index.sqlite ./data/tasks/example.sqlite --path src/pkg/service.py --symbol handle --question "它调用了什么？"`。中断后执行 `python -m backend analyze ./data/index.sqlite ./data/tasks/example.sqlite --resume`，继续使用最初记录的快照。
 
 启动网页时添加 `--history-db ./data/history.sqlite` 可在本机保存并回看已完成问答。历史引用使用原快照。
+
+网页工作台左侧显示仓库和快照，中间输入问题，按 Ctrl + Enter 提交。右侧按检索顺序列出候选函数、文件和行号。E1、E2 等编号表示已送入模型的片段，绿色标出最终引用。首字时间从模型生成请求发出时计算，总耗时包含检索和提示词组装。历史记录只保留最终引用和问答指标。
+
+`GET /api/status` 的 `runtime` 显示检索策略、候选上限、引擎和输入预算。网页调用 `POST /api/ask?stages=true` 订阅额外的 `stage` 事件，`retrieved` 返回候选位置，`context` 按候选顺序返回证据标签，跳过的片段对应 `null`。省略参数时沿用原有事件格式。
+
+启用 `features.allow_test_execution` 并准备好测试镜像后，可从当前快照的 Python 引用进入隔离测试。编辑替换内容、检查差异和资源限制，批准后在 Git HEAD 的临时副本中运行。快照与 HEAD 内容不一致时需核对原文。
 
 下一工作包见开发计划，实际结果见进度记录。索引与检索使用配置模板。检索依赖锁见 requirements-retrieval.txt。
 

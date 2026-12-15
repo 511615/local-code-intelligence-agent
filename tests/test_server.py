@@ -62,6 +62,18 @@ class ServerTests(unittest.TestCase):
                 self.assertNotIn("history_id", final)
                 url = "/api/evidence/" + final["references"][0]["link"]
                 self.assertFalse(client.get(url).json()["historical"])
+                config["retrieval"]["strategy"] = "bm25"
+                with patch("backend.answer.tokenize", return_value=[1, 2]), \
+                     patch("backend.answer.completion", return_value=("Four [E1]", 3, 5)):
+                    traced = client.post("/api/ask?stages=true", headers=headers, json={"question": "count"})
+                retrieved, context, final = map(json.loads, traced.text.splitlines())
+                self.assertEqual(retrieved["stage"], "retrieved")
+                self.assertEqual(retrieved["candidates"][0]["path"], "demo.py")
+                self.assertNotIn("source", retrieved["candidates"][0])
+                self.assertEqual(context["stage"], "context")
+                self.assertEqual(context["labels"][0], final["references"][0]["label"])
+                self.assertEqual(context["input_tokens"], final["input_tokens"])
+                self.assertEqual(final["type"], "result")
                 source.write_text("def count():\n    return 9\n", encoding="utf-8")
                 self.assertEqual(client.post("/api/index", headers=headers).status_code, 200)
                 citation = client.get(url).json()
